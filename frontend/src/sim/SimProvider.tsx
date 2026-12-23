@@ -2,7 +2,7 @@
 // its frames, operator actions, and the strategy comparison.
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useStore } from '../state/store';
-import { canSave, saveSimComparison, saveSimRun } from '../services/api';
+import { canSave, savedWhere, saveSimComparison, saveSimRun } from '../services/api';
 import { sourceInfo } from '../services/source';
 import { Engine } from './engine';
 import { comparisonPayload, configIdFor, runPayload, withDbScenarios } from './persist';
@@ -269,7 +269,7 @@ export function SimProvider({ children }: { children: ReactNode }) {
   }, [act, toast]);
   const pendingDisruptions = engine ? engine.w.queue.filter((q) => q.kind === 'disrupt').length : 0;
 
-  // Save each finished run to the database once (frames, events, metrics, operator actions).
+  // Save each finished run once: to the database (frames, events, metrics, operator actions), or online in this browser.
   useEffect(() => {
     const e = engineRef.current;
     if (!e || !e.done || savedEngine.current === e || !canSave()) return;
@@ -280,13 +280,13 @@ export function SimProvider({ children }: { children: ReactNode }) {
       .then((r) => {
         if (engineRef.current !== e) return;
         setSaved({ state: 'saved', id: r.run_id, error: null });
-        toast(`Run saved to the database (sim_runs, ${r.run_id.slice(0, 8)})`, 'ok');
+        toast(`Run saved ${savedWhere()}${sourceInfo().savesIn === 'database' ? ` (sim_runs, ${r.run_id.slice(0, 8)})` : ''}`, 'ok');
       })
       .catch((err: unknown) => {
         if (engineRef.current !== e) return;
         const msg = err instanceof Error ? err.message : String(err);
         setSaved({ state: 'failed', id: null, error: msg });
-        toast(`Run not saved to the database: ${msg}`, 'warn');
+        toast(`Run not saved ${savedWhere()}: ${msg}`, 'warn');
       });
   }, [version, config, scenario, settings.ignition, toast]);
 
@@ -323,11 +323,11 @@ export function SimProvider({ children }: { children: ReactNode }) {
         if (!canSave()) return;
         setCompareSaved({ state: 'saving', id: null, error: null });
         saveSimComparison(comparisonPayload({ ...config, id: configIdFor(scenario, settings.ignition) }, r))
-          .then((s) => { setCompareSaved({ state: 'saved', id: s.comparison_id, error: null }); toast(`Comparison saved to the database (${s.runs} runs)`, 'ok'); })
+          .then((s) => { setCompareSaved({ state: 'saved', id: s.comparison_id, error: null }); toast(`Comparison saved ${savedWhere()} (${s.runs} runs)`, 'ok'); })
           .catch((err: unknown) => {
             const msg = err instanceof Error ? err.message : String(err);
             setCompareSaved({ state: 'failed', id: null, error: msg });
-            toast(`Comparison not saved to the database: ${msg}`, 'warn');
+            toast(`Comparison not saved ${savedWhere()}: ${msg}`, 'warn');
           });
       })
       .catch((e: unknown) => toast(e instanceof Error ? e.message : 'Comparison failed', 'warn'))

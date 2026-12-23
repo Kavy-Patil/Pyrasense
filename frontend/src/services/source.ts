@@ -1,5 +1,6 @@
 // Where the website's data comes from: the SQLite database (through the local web server,
-// see server/pyrasenseDb.mjs) or, if that is unavailable, the built-in demo generator.
+// see server/pyrasenseDb.mjs), a copy of its contents inside the build (the online version, see
+// server/online.mjs) or, if neither is available, the built-in demo generator.
 // Loaded once in main.tsx before the rest of the app is imported, so the study-area size
 // and time window from the database apply to every module.
 import { applyStudyArea, DATA_SOURCE, GRID_OVERRIDDEN } from '../config';
@@ -9,6 +10,7 @@ import type {
   Asset, Dataset, Device, FireObservation, ServiceStatus, TerrainCell, Unit, WeatherHour, WildlifeAnomaly, Zone,
 } from '../types';
 import type { DbBootstrap, SavedComparison, SavedRun } from '../../server/pyrasenseDb.mjs';
+import { browserRuns } from './browserRuns';
 
 export type { SavedComparison, SavedRun } from '../../server/pyrasenseDb.mjs';
 
@@ -30,6 +32,8 @@ export interface RawData {
 
 export interface SourceInfo {
   kind: 'database' | 'mock';
+  /** Where finished runs are kept: in the database, or in the visitor's browser when there is no server (online version). */
+  savesIn: 'database' | 'browser' | null;
   /** Why the demo data is used (only when kind is 'mock'). */
   reason: string | null;
   dbFile: string | null;
@@ -59,11 +63,26 @@ function mockState(reason: string): { raw: RawData; info: SourceInfo } {
       services: mock.generateServices(), shade: null,
     },
     info: {
-      kind: 'mock', reason, dbFile: null, alembicRevision: null, scenarioId: null, scenarioName: null,
+      kind: 'mock', savesIn: null, reason, dbFile: null, alembicRevision: null, scenarioId: null, scenarioName: null,
       terrainReal: false, elevationSource: null, landCoverSource: null, soilMoistureAreaWide: false,
       herds: null, simConfigs: [], counts: {}, runs: [], comparisons: [],
     },
   };
+}
+
+/** From the local web server, which reads the database. */
+async function fromServer(): Promise<DbBootstrap> {
+  const r = await fetch('/api/bootstrap', { cache: 'no-store' });
+  const body = (await r.json().catch(() => null)) as (DbBootstrap & { error?: string }) | null;
+  if (!r.ok || !body || !body.meta) throw new Error(body?.error ?? `HTTP ${r.status}`);
+  return body;
+}
+
+/** From the build itself: the online version carries a copy of the database's contents. */
+async function fromBuild(): Promise<DbBootstrap> {
+  const { default: body } = await import('virtual:pyrasense-snapshot');
+  if (!body) throw new Error('this build carries no data');
+  return { ...body, meta: { ...body.meta, runs: browserRuns().runs, comparisons: browserRuns().comparisons } };
 }
 
 /** Fetches the database once. Never throws: on failure the demo data is used, and the reason is shown. */
@@ -72,9 +91,7 @@ export async function loadSource(): Promise<void> {
   if (DATA_SOURCE === 'mock') { state = mockState('VITE_DATA_SOURCE=mock is set'); return; }
   if (GRID_OVERRIDDEN) { state = mockState('A test grid (?grid=) is open; the database grid does not fit it'); return; }
   try {
-    const r = await fetch('/api/bootstrap', { cache: 'no-store' });
-    const body = (await r.json().catch(() => null)) as (DbBootstrap & { error?: string }) | null;
-    if (!r.ok || !body || !body.meta) throw new Error(body?.error ?? `HTTP ${r.status}`);
+    const body = DATA_SOURCE === 'online' ? await fromBuild() : await fromServer();
     const sc = body.meta.scenario;
     const km = (sc.grid_rows * sc.cell_size_m) / 1000;
     applyStudyArea({
@@ -92,7 +109,7 @@ export async function loadSource(): Promise<void> {
         shade: Array.isArray(body.shade) && body.shade.length === body.terrain.length ? body.shade : null,
       },
       info: {
-        kind: 'database', reason: null, dbFile: body.meta.db_file, alembicRevision: body.meta.alembic_revision,
+        kind: 'database', savesIn: DATA_SOURCE === 'online' ? 'browser' : 'database', reason: null, dbFile: body.meta.db_file, alembicRevision: body.meta.alembic_revision,
         scenarioId: sc.id, scenarioName: sc.name,
         terrainReal: body.meta.terrain_provenance.every((p) => p === 'observed'),
         elevationSource: src.elevation?.name ?? null,
@@ -105,7 +122,9 @@ export async function loadSource(): Promise<void> {
     };
   } catch (e) {
     const why = e instanceof Error ? e.message : String(e);
-    state = mockState(`The database could not be reached (${why}). Start the site with "npm run dev" or "npm run preview".`);
+    state = mockState(DATA_SOURCE === 'online'
+      ? `The site's data could not be loaded (${why}). Check the connection and reload the page.`
+      : `The database could not be reached (${why}). Start the site with "npm run dev" or "npm run preview".`);
     console.warn(`[data] ${state.info.reason}`);
   }
 }
@@ -120,6 +139,7 @@ export const sourceInfo = () => source().info;
 export async function refreshSavedRuns(): Promise<void> {
   const s = source();
   if (s.info.kind !== 'database') return;
+  if (s.info.savesIn === 'browser') { Object.assign(s.info, browserRuns()); return; }
   try {
     const r = await fetch('/api/sim-runs', { cache: 'no-store' });
     if (!r.ok) return;

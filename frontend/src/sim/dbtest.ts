@@ -149,6 +149,26 @@ async function main() {
   const cfgRow = rows(db, `SELECT disruptions FROM sim_configs WHERE id = 'CFG-WIND-SHIFT'`)[0];
   check(JSON.parse(String(cfgRow?.disruptions ?? '[]')).length === 1, 'the database scenario keeps its scheduled disruption');
 
+  // ---- 3c. The online version (npm run build:online): the same contents inside the build, runs kept in the browser ----
+  const { snapshot, siteUrl } = await import('../../server/online.mjs');
+  const shipped = server.openDb(pristine, { readOnly: true });
+  const local = server.readBootstrap(shipped, { file: server.PRISTINE_DB }), copy = snapshot(path.dirname(pristine));
+  check(JSON.stringify({ ...copy, services: null }) === JSON.stringify({ ...local, services: null }), 'the online copy holds exactly what the local server reads from the shipped file');
+  check(copy.meta.runs.length === local.meta.runs.length && copy.meta.db_file === server.PRISTINE_DB && !JSON.stringify(copy.services).includes('local web server'), `the online copy is of the shipped file, not of your own runs (${copy.meta.runs.length} runs in it)`);
+  (shipped as unknown as Sqlite).close();
+  check(siteUrl('/nowhere', { SITE_URL: 'https://example.org/' }) === 'https://example.org' && siteUrl('/nowhere', {}) === null, 'the site address comes from SITE_URL or .firebaserc, and is left out when there is none');
+  const store = new Map<string, string>(); let full = false;
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { if (full) throw new Error('storage is full'); store.set(k, v); } } });
+  const kept = await import('../services/browserRuns');
+  const same = (x: object, y: object) => { const t = (o: object) => JSON.stringify(Object.entries(o).filter(([k]) => !['id', 'created_at', 'finished_at'].includes(k)).sort()); return t(x) === t(y); };
+  const own = { ...dbSc!, id: configIdFor(dbSc!, null) }, kr = kept.keepRun(runPayload(e, own, [], Date.now())), kc = kept.keepComparison(comparisonPayload(own, cmp!));
+  check(kept.browserRuns().runs[0].id === kr.run_id && same(kept.browserRuns().runs[0], run!), 'a run kept in the browser is listed just like the same run in the database');
+  check(kc.runs === cs.runs && same(kept.browserRuns().comparisons[0], server.listComparisons(db).find((c) => c.id === cs.comparison_id)!), 'so is a comparison');
+  for (let i = 0; i < 30; i++) kept.keepRun(runPayload(e, own, [], Date.now()));
+  check(kept.browserRuns().runs.length === 25 && kept.browserRuns().comparisons.length === 1, 'the browser keeps the 25 newest runs');
+  full = true; let told = ''; try { kept.keepRun(runPayload(e, own, [], Date.now())); } catch (err) { told = String(err); }
+  store.set('pyrasense-runs', '{broken'); check(/storage is full/.test(told) && kept.browserRuns().runs.length === 0, 'full or broken browser storage is reported, never a crash');
+
   // ---- 4. Bad requests are refused and leave nothing behind ----
   const runsBefore = count(db, 'sim_runs'), framesBefore = count(db, 'sim_frames');
   const refused = async (body: unknown) => { try { await api.saveSimRun(body); return false; } catch { return true; } };

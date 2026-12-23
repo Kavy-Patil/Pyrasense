@@ -8,6 +8,8 @@ import type {
 import { computeRisk, withPeakRisk } from '../utils/risk';
 import { sanitizeData } from '../utils/sanitize';
 import { runScenario, type SimParams, type ScenarioOutput } from '../utils/spread';
+import type { comparisonPayload, runPayload } from '../sim/persist';
+import { keepComparison, keepRun } from './browserRuns';
 import { refreshSavedRuns, source, sourceInfo } from './source';
 
 export interface Bootstrap {
@@ -66,7 +68,7 @@ export async function runSimulation(
   return runScenario(terrain, risks, units, assets, params);
 }
 
-// ---------- saving simulation results to the database ----------
+// ---------- saving simulation results: to the database, or online in the visitor's browser ----------
 
 async function post<T>(url: string, body: unknown): Promise<T> {
   const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -75,17 +77,21 @@ async function post<T>(url: string, body: unknown): Promise<T> {
   return j;
 }
 
-/** True when results can be saved (the site is reading the database). */
-export const canSave = () => sourceInfo().kind === 'database';
+/** True when results can be saved (the site is showing the database, not the demo data). */
+export const canSave = () => sourceInfo().savesIn !== null;
+/** How the screen says it: "Run saved to the database", "Run saved in this browser". */
+export const savedWhere = () => (sourceInfo().savesIn === 'browser' ? 'in this browser' : 'to the database');
 
 export async function saveSimRun(body: unknown): Promise<{ run_id: string; config_id: string }> {
-  const r = await post<{ run_id: string; config_id: string }>('/api/sim-runs', { scenario_id: sourceInfo().scenarioId, ...(body as object) });
+  const r = sourceInfo().savesIn === 'browser' ? keepRun(body as ReturnType<typeof runPayload>)
+    : await post<{ run_id: string; config_id: string }>('/api/sim-runs', { scenario_id: sourceInfo().scenarioId, ...(body as object) });
   await refreshSavedRuns();
   return r;
 }
 
 export async function saveSimComparison(body: unknown): Promise<{ comparison_id: string; runs: number }> {
-  const r = await post<{ comparison_id: string; runs: number }>('/api/sim-comparisons', { scenario_id: sourceInfo().scenarioId, ...(body as object) });
+  const r = sourceInfo().savesIn === 'browser' ? keepComparison(body as ReturnType<typeof comparisonPayload>)
+    : await post<{ comparison_id: string; runs: number }>('/api/sim-comparisons', { scenario_id: sourceInfo().scenarioId, ...(body as object) });
   await refreshSavedRuns();
   return r;
 }

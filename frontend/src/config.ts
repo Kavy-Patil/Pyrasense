@@ -70,6 +70,7 @@ export function applyStudyArea(a: {
 /**
  * Where data comes from. 'database' (default): the SQLite database, served by the local
  * Vite server (server/pyrasenseDb.mjs); falls back to the built-in demo data, clearly
- * labelled, if it cannot be reached. 'mock': always the built-in demo data.
+ * labelled, if it cannot be reached. 'online' (npm run build:online): a copy of the database's contents
+ * inside the build, for a web host that only sends files. 'mock': always the built-in demo data.
  */
-export const DATA_SOURCE: 'database' | 'mock' = import.meta.env.VITE_DATA_SOURCE === 'mock' ? 'mock' : 'database';
+export const DATA_SOURCE: 'database' | 'online' | 'mock' = import.meta.env.VITE_DATA_SOURCE === 'mock' ? 'mock' : import.meta.env.MODE === 'online' ? 'online' : 'database';
