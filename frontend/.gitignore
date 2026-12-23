@@ -1,0 +1,11 @@
+node_modules
+dist
+.env
+.env.local
+.simtest
+.gridtest
+
+.dbtest
+.windtest
+.wildlifetest
+.fire3dtest
