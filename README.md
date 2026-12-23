@@ -40,6 +40,32 @@ Checks (from `frontend/`): `npm run build`, `npm run sim:test`, `npm run grid:te
 The site speaks English and 11 Indian languages: open **Settings** (gear, top right). How to correct or add a text is in
 `frontend/README.md`, under Languages.
 
+## The website online
+
+**https://pyrasense-nilgiris.web.app** (Firebase Hosting, free plan)
+
+It is the same website with two differences, because a web host only sends files and runs no server: the build carries a
+copy of the contents of `database/pyrasense_demo.db`, and a summary of each finished simulation run stays in the visitor's
+own browser. Your local runs (`pyrasense_local.db`) are never published.
+
+To publish a new version, from this folder (the first command opens a Google sign-in, once per computer):
+
+```powershell
+npx firebase-tools login
+npx firebase-tools deploy --only hosting
+```
+
+On a slow connection the upload can stop with "Timeout reached". What was sent is kept, so just run it again with fewer files
+at a time: first `$env:FIREBASE_HOSTING_UPLOAD_CONCURRENCY = 4`, then the `deploy` command.
+
+`deploy` builds the site itself (`npm run build:online`) and uploads `frontend/dist-online`. The settings are in
+`firebase.json`, the project's name in `.firebaserc`, and what is different online in `frontend/server/online.mjs`.
+
+The free plan allows 10 GB of traffic a month; above that, after a short grace period, Firebase switches the site off
+until the next month. A first visit
+to every page downloads about 40 MB on a computer (the 3D landscape is 30 MB of it) and 7 MB on a phone, so that is roughly
+250 full visits from computers. Files stay in a visitor's browser for a day.
+
 ## The backend (optional, Python)
 
 The website does not need it: the browser runs its own TypeScript port of the simulation engine on the same

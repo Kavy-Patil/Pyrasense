@@ -21,6 +21,9 @@ node_modules/
 dist/
 *.log
 
+# Firebase: what its program keeps between two uploads
+.firebase/
+
 # Databases. Working copies stay local; the shipped demo database is kept.
 *.db
 *.db-*

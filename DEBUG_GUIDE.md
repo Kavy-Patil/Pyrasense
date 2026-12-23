@@ -124,6 +124,23 @@ What caused it, and what to keep in mind:
 The very first visit on a computer is rougher, because Chrome and the graphics driver compile and keep what the page needs. Open it
 once before a demo. `checkShaderErrors` is off in the launch page's 3D; turn it on while changing a shader.
 
+## 1c. The online version, 23 December 2026
+
+`npm run build:online` (Vite mode `online`) makes the version for Firebase Hosting; the README says how to publish it.
+
+- **Data.** There is no `/api` online. `server/online.mjs` turns the shipped database into a virtual module
+  (`virtual:pyrasense-snapshot`), and `services/source.ts` loads it instead of asking the server. In every other build that
+  module is empty. `config.ts` › `DATA_SOURCE` says which of the three sources is used.
+- **Saving.** `sourceInfo().savesIn` is `'database'`, `'browser'` or `null`. In the browser only the summary the Data page lists is
+  kept (`localStorage`, key `pyrasense-runs`, newest 25 runs and 10 comparisons), not the frames and events.
+- **Tests.** Section 3c of `npm run db:test`: the online copy holds exactly what the local server sends, it comes from the shipped file
+  and not from your own runs, and a run kept in the browser is listed just like the same run in the database.
+- **Trying it here.** `npx firebase-tools emulators:start --only hosting --project demo-pyrasense` serves `frontend/dist-online` on port 5000
+  without a sign-in. With firebase-tools 15.37.0 on Node 24.19 it did not send the `headers` of `firebase.json`. The real
+  site does (checked on 23 December 2026).
+- **Checked on the live site** the same day: all three pages on a computer and the command centre at phone size, the launch page scrolled to its
+  end and in Tamil, one simulation run saved and still there after a reload, and the link opened in a background tab. No failed downloads.
+
 ## 2. How the pieces fit
 
 ```

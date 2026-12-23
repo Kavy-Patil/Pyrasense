@@ -2218,4 +2218,10 @@
 "loading the nilgiris":"नीलगिरि लोड हो रहा है",
 "the landscape is real":"भू-दृश्य असली है",
 "the animals are simulated":"जानवर सिमुलेटेड हैं",
-"nothing by that name here":"इस नाम का कुछ नहीं मिला"}
+"nothing by that name here":"इस नाम का कुछ नहीं मिला",
+"the finished run is saved in this browser":"पूरा रन इसी ब्राउज़र में सहेजा जाता है",
+"run is saved in this browser when it finishes":"पूरा होने पर रन इसी ब्राउज़र में सहेजा जाता है",
+"run saved in this browser":"रन इसी ब्राउज़र में सहेजा गया",
+"comparison saved in this browser":"तुलना इसी ब्राउज़र में सहेजी गई",
+"run not saved in this browser":"सिमुलेशन इसी ब्राउज़र में सहेजा नहीं गया",
+"comparison not saved in this browser":"तुलना इसी ब्राउज़र में सहेजी नहीं गई"}

@@ -21,6 +21,7 @@ Open http://127.0.0.1:5173. The command centre's top bar should say **Real lands
 | `npm run dev` | Development server, reads the database |
 | `npm run build` | Type check + production build into `dist/` |
 | `npm run preview` | Serves the production build, still reads the database |
+| `npm run build:online` | The version for a web host without a server, into `dist-online/`. `firebase deploy` runs it by itself |
 | `npm run typecheck` | TypeScript check only |
 | `npm run sim:test` | Simulation engine self-test on the demo data (9 checks) |
 | `npm run grid:test` | Whole pipeline, including both 3D views, on 64×64, 40×90 and 100×72 maps with messy data |
@@ -35,6 +36,7 @@ Open http://127.0.0.1:5173. The command centre's top bar should say **Real lands
 | Setting | Effect |
 |---|---|
 | default (`VITE_DATA_SOURCE=database`) | Reads the database through `/api/*` on the local server |
+| `npm run build:online` | The build carries a copy of what is in `database/pyrasense_demo.db` (`server/online.mjs`). A summary of each finished run and comparison stays in the visitor's browser (`src/services/browserRuns.ts`), and the screen says so |
 | `VITE_DATA_SOURCE=mock` in `frontend/.env` | Built-in demo data only (`src/data/mock.ts`) |
 | `PYRASENSE_DB=<file>` in the shell | Use another SQLite file with the same schema |
 | `PYRASENSE_SCENARIO=<id>` in the shell, or `?scenario=<id>` | Pick a scenario when a file holds several |

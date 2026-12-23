@@ -78,7 +78,9 @@ export function DataHealthPage() {
                   .filter((t) => t in src.counts)
                   .map((t) => <span key={t}><span className="font-mono text-ink">{t}</span> {src.counts[t].toLocaleString('en-IN')}</span>)}
               </div>
-              <p className="text-dim">Row counts as loaded. Every run you finish in Live simulation, and every strategy comparison, is saved to the sim_* tables of the working copy (database/pyrasense_local.db); the shipped file is never changed.</p>
+              <p className="text-dim">{src.savesIn === 'browser'
+                ? 'Row counts of the database file this site was published with. There is no database server online, so a summary of each run you finish in Live simulation, and of each strategy comparison, is saved in this browser only. Nobody else can see it.'
+                : 'Row counts as loaded. Every run you finish in Live simulation, and every strategy comparison, is saved to the sim_* tables of the working copy (database/pyrasense_local.db); the shipped file is never changed.'}</p>
               {runs.runs.length > 0 && (
                 <div className="overflow-x-auto border border-line rounded-[10px]">
                   <table className="w-full text-[12px] min-w-[620px]">
@@ -90,13 +92,14 @@ export function DataHealthPage() {
                           <td className="px-3 py-1.5">{r.config_name}</td>
                           <td className="px-3 py-1.5 font-mono text-mute">{r.seed}</td>
                           <td className="px-3 py-1.5 text-mute">{r.final_area_ha === null ? '—' : `${r.final_area_ha} ha`}</td>
-                          <td className="px-3 py-1.5 text-mute">{r.first_alert_min === null ? 'none' : `T+${r.first_alert_min} min`}</td>
-                          <td className="px-3 py-1.5 text-mute">{r.verified_min === null ? '—' : `T+${r.verified_min} min`}</td>
+                          <td className="px-3 py-1.5 text-mute">{r.first_alert_min === null ? 'none' : `${r.first_alert_min} min`}</td>
+                          <td className="px-3 py-1.5 text-mute">{r.verified_min === null ? '—' : `${r.verified_min} min`}</td>
                           <td className="px-3 py-1.5 text-mute">{r.created_at ? new Date(r.created_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : '—'}</td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
+                  <p className="text-dim px-3 py-1.5 border-t border-line">Times are minutes after the fire started.</p>
                 </div>
               )}
             </div>

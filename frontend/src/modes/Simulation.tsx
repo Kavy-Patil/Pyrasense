@@ -6,7 +6,7 @@ import { BellRing, ChevronDown, ChevronRight, Clock, Crosshair, Hourglass, PawPr
 import { Area, AreaChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { useStore } from '../state/store';
 import { useSim, type SaveStatus, type Speed } from '../sim/SimProvider';
-import { canSave } from '../services/api';
+import { canSave, savedWhere } from '../services/api';
 import { sourceInfo } from '../services/source';
 import { METRIC_META } from '../sim/metrics';
 import { COMPARISON_VARIANTS, REPLAN_VARIANTS } from '../sim/params';
@@ -218,7 +218,7 @@ function Setup() {
         <button className="btn btn-primary w-full justify-center" onClick={sim.start}><Play size={14} /> Run simulation</button>
         <p className="text-[11px] text-dim mt-2">
           {Math.round(config.duration_min / 60)} simulated hours from {ist(config.start_utc)} IST, in 10-minute steps.
-          {canSave() ? ' The finished run is saved to the database.' : ''}
+          {canSave() ? ` The finished run is saved ${savedWhere()}.` : ''}
         </p>
       </div>
     </>
@@ -909,13 +909,13 @@ export function SimLegend() {
   );
 }
 
-/** One line saying whether a run or comparison reached the database. */
+/** One line saying whether a run or comparison was saved, and where. */
 function SaveLine({ s, what }: { s: SaveStatus; what: string }) {
   if (s.state === 'off') return null;
   const text = {
-    waiting: `${what} is saved to the database when it finishes`,
-    saving: `Saving ${what.toLowerCase()} to the database…`,
-    saved: `${what} saved to the database${s.id ? `, ${s.id.slice(0, 8)}` : ''}`,
+    waiting: `${what} is saved ${savedWhere()} when it finishes`,
+    saving: `Saving ${what.toLowerCase()} ${savedWhere()}…`,
+    saved: `${what} saved ${savedWhere()}${s.id && sourceInfo().savesIn === 'database' ? `, ${s.id.slice(0, 8)}` : ''}`,
     failed: `${what} not saved: ${s.error ?? 'unknown error'}`,
   }[s.state];
   const color = s.state === 'saved' ? C.veg : s.state === 'failed' ? C.red : C.dim;
