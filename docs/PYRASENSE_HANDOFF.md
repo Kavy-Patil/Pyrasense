@@ -22,6 +22,8 @@ Your job:
 
 > **Update (2026-12-22): wind model fixed in both engines.** Both engines are now at 1.2 with the same wind-model fixes (`docs/WIND_SHIFT.md` §4a): first dispatches and replans plan only around reported fires, and a wind shift re-times fire already spreading between cells exactly. The first-dispatch difference noted above no longer exists. The two engines still give different numbers on the same seed.
 
+> **Update (2026-12-26): aircraft in the browser engine.** `ENGINE_VERSION` 1.3 adds helicopters and a water plane (`policy.air`, `frontend/src/sim/air.ts`, [AIRCRAFT.md](AIRCRAFT.md)). Without `policy.air` every result is the same as in 1.2. The Python engine is still at 1.2 and has none; no table was changed.
+
 1. Make the **cameras-only** change in the frontend (Part A). *(Done.)*
 2. Build the **database** (Part C).
 3. Build the **backend API** that serves it (Part D) in a new `backend/` folder.

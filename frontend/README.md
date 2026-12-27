@@ -25,10 +25,11 @@ Open http://127.0.0.1:5173. The command centre's top bar should say **Real lands
 | `npm run typecheck` | TypeScript check only |
 | `npm run sim:test` | Simulation engine self-test on the demo data (9 checks) |
 | `npm run grid:test` | Whole pipeline, including both 3D views, on 64×64, 40×90 and 100×72 maps with messy data |
-| `npm run db:test` | Whole pipeline on a copy of the real database, including saving runs and a live disruption (43 checks) |
+| `npm run db:test` | Whole pipeline on a copy of the real database, including saving runs, runs with aircraft and a live disruption (54 checks) |
 | `npm run wind:test` | Wind Shift on the real database: disruptions without a restart, replanning, determinism (21 checks). Add `-- --study` for the 10-seed original-vs-adaptive table |
+| `npm run air:test` | Aircraft on the real database: water on the fire model, flying times, fuel, daylight and wind limits, every litre counted, the same results as engine 1.2 without aircraft, and how they fly on the maps (39 checks). Afterwards `node .airtest/airtest.js compare 40` prints the table of docs/AIRCRAFT.md |
 | `npm run wildlife:test` | The animals page's simulation on the real map: right heights and habitats, daily routines, no jumps, flight from a fire, the same animals on every visit (37 checks) |
-| `npm run fire3d:test` | What the realistic 3D view shows is what the simulation says: flames, cleared lines, vehicles, houses, camera traps, herds; where the buttons over the maps go to, and that names which must be read are readable (39 checks) |
+| `npm run fire3d:test` | What the realistic 3D view shows is what the simulation says: flames, cleared lines, vehicles, houses, camera traps, herds; the lakes and landing places of the aircraft; where the buttons over the maps go to, that names which must be read are readable, and whole runs with the film camera (53 checks) |
 | `npm run lang:check` | All 11 language files are complete; lists what is not translated yet |
 
 ## Where the data comes from
@@ -102,17 +103,19 @@ different looks, so `src/dress.ts` puts exactly one sheet into the page: `story/
 | 3 | `#/command/fire` | Fire intelligence: click a cell to see why it got its risk class |
 | 4 | `#/command/resources` | Resource command: plan A vs B, ETAs, assignment reasons, coverage gaps |
 | 5 | `#/command/scenario` | Scenario lab: pick ignition, set weather, compare baseline vs optimised spread |
-| 6 | `#/command/simulation` | Live simulation: the time-stepped engine (fire, herds, cameras, satellites, operator, units), 2D or 3D, Wind Shift disruptions and replanning, strategy comparison. Runs are saved to the database. |
+| 6 | `#/command/simulation` | Live simulation: the time-stepped engine (fire, herds, cameras, satellites, operator, units), 2D or 3D, Wind Shift disruptions and replanning, aircraft with water, comparisons over many seeds. Runs are saved to the database. |
 | 7 | `#/command/data` | Data and system health: database, data check, provenance of every dataset, services, cameras, and the trained wildlife movement model's test results |
 
 **2D or 3D on every map page.** The **2D map / 3D view** switch in the top bar works on every page except Data. A first visit opens in 3D on computers and in 2D on touch devices; after that the last choice counts.
-- **Same controls on both:** Overview, Top, Fire, Animals and Labels, with clock, compass and wind (`src/components/maps/MapTools.tsx`). Fire goes to each burning fire in turn; on pages without a running fire it goes to events an operator should look at and to satellite detections (`spots.ts`).
+- **Same controls on both:** Overview, Top, Fire, Animals and Labels, with clock, compass and wind (`src/components/maps/MapTools.tsx`). Fire goes to each burning fire in turn; on pages without a running fire it goes to events an operator should look at and to satellite detections (`spots.ts`). A simulation with aircraft has one button more, **Aircraft**.
+- **Film:** when a run starts, the camera flies to the fire by itself and films the run, with a caption, until somebody touches the map (`src/three/film.ts` decides what to show; `film2d.ts` does the same on the 2D map). The run plays slower while there is something to see. The button switches it on and off, and the browser remembers the choice.
 - **One camera:** panels, buttons and opening pages name a place in `src/command/goTo.ts`, and both maps follow it.
 - **The 2D map's ground** loads about 3 MB of pictures, and 4 MB more when someone comes close enough to see single trees.
 
 The 3D view stands on the real landscape of the Nilgiris, true to scale (`src/three/landscape.ts`):
 - **Fire:** flames, smoke, burnt ground and scorched trees follow the simulated arrival times. The view adds no fire of its own. Flames are higher where the front moves fast and where trees burn. **Fire** flies to the fiercest fire, and to the next one when pressed again.
 - **Crews, cameras and herds:** vehicles park on free ground beside their line, camera traps hang on trees, and the animals are those of the animals page. Their small movements are there to look at; nothing in the simulation reads them.
+- **Aircraft** fly their real way to the reservoir, pour over the cell the simulation says, wait and refuel by the lake. The models are built in code (`src/nilgiris/render/aircraft.ts`), and falling water, mist and steam are in `spray.ts`. The view shows fewer rounds than the run counts. On the picture they wait their turn, so that nobody flies through anybody.
 - **Live simulation** has real day and night. **The other pages** keep daylight so that the data stays readable; the clock still says night.
 - **Layers and timeline** work as on the 2D map: base layers are tinted into the ground, zones, routes, tracks, satellite footprints and plan coverage are drawn on it, and Scenario lab shows the predicted spread at the playback minute.
 - **Clicks** choose a cell as on the 2D map: why this risk class, where a fire starts, *Start a fire* during a run.
@@ -136,13 +139,28 @@ The built-in scenarios were written for the demo map. On the real terrain and we
 
 ## Wind Shift: disruptions mid-run and adaptive replanning
 
-A port of the backend team's Python design ([docs/WIND_SHIFT.md](../docs/WIND_SHIFT.md)) into the browser engine (`ENGINE_VERSION` 1.2, which includes the Python engine's wind-model fixes from §4a of that document).
+A port of the backend team's Python design ([docs/WIND_SHIFT.md](../docs/WIND_SHIFT.md)) into the browser engine (since `ENGINE_VERSION` 1.2, which includes the Python engine's wind-model fixes from §4a of that document).
 
 - **Scenario.** *Wind Shift: reversal, unit failure, second fire* comes from the database (`CFG-WIND-SHIFT`). At T+4:00 the wind reverses and rises to 8 m/s, Engine 1 fails, and a second fire starts south-west of the settlement. A built-in copy is used when the database has none.
 - **Disrupt now.** During a run you can reverse or turn the wind, raise gusts, fail any working unit, or start a fire by clicking the 2D map. A disruption applies at the start of the next step. Nothing restarts: burned ground and built line stay, and a failed unit keeps the line it already built and is never sent again.
 - **Replanning** (Setup › *When things change*). *Original plan*: units already working stay put; only idle units go to a new fire. *Adaptive*: after a wind change, a lost unit, a newly reported fire, or wind drift of 45° or 30 % since the last plan, the planner groups the reported fires into fronts, forecasts 3 hours ahead and moves units between fronts when that saves at least 1 ha (50 ha counted per newly threatened place). It only plans around fires the system has detected.
 - **What you see.** *Fronts, disruptions and replans* lists each front with its units, each disruption (wind before and after, failed units, new fires) and each replan (who moved where, and the forecast before and after). Failed units stay on the 2D and 3D maps, marked failed. The fire chart marks the disruption.
-- **Compare › Original vs Adaptive** runs the same scenario over many seeds with only the replanning changed, and counts seed by seed how often adaptive burned less after the disruption. On the Wind Shift scenario with seeds 1–10, this engine (1.2) gives a median of 83 ha burned after the disruption with the original plan and 43 ha with adaptive, lower on all 10 seeds. (Engine 1.1 gave 82 and 42.5 ha: its re-timing at the shift counted a little fire as already burning when the shift hit.) These are results of this browser engine under its assumptions. The backend team's Python engine reports its own numbers in WIND_SHIFT.md; the two engines are not identical, so the numbers differ.
+- **Compare › Replanning** (original plan against adaptive) runs the same scenario over many seeds with only the replanning changed, and counts seed by seed how often adaptive burned less after the disruption. On the Wind Shift scenario with seeds 1–10, this engine (1.2 and later) gives a median of 83 ha burned after the disruption with the original plan and 43 ha with adaptive, lower on all 10 seeds. (Engine 1.1 gave 82 and 42.5 ha: its re-timing at the shift counted a little fire as already burning when the shift hit.) These are results of this browser engine under its assumptions. The backend team's Python engine reports its own numbers in WIND_SHIFT.md; the two engines are not identical, so the numbers differ.
+
+## Aircraft: water from the air
+
+New in `ENGINE_VERSION` 1.3. Two helicopters with a water bucket, and a plane that scoops from a reservoir, can help the crews.
+[docs/AIRCRAFT.md](../docs/AIRCRAFT.md) has the rules, the sources of every value, the results and the limits. In short:
+
+- **Setup › Help from the air:** none, 2 helicopters, or a water plane as well. Two helicopters are chosen at first, in every scenario. Without aircraft every result is the same as in engine 1.2.
+- **Scenario** *Dry wind: a fast fire far from the crews* shows best what they can do.
+- **Real:** loads, speeds, reservoirs and distances. **A guess:** how much water a fire needs. Not calibrated, like everything else here.
+- **They come** once a fire is verified, fly by day only, stay down in strong wind and stop for fuel.
+- **What you see:** a panel with what each one is doing, its loads and the hectares put out; the aircraft, their way and the wet ground on
+  both maps; an area of its own in the fire chart.
+- **Compare › Aircraft** (the other two comparisons leave them on the ground) runs the same fires with crews only, with helicopters, and with the plane as well. In Dry wind (40 seeds) the middle
+  value is 84, 58 and 48 ha. What decides is how early the fire is found: verified after more than two hours, helicopters save 2 ha at most.
+- **Only in the Nilgiris,** because the reservoirs are real places there. The Python engine has no aircraft.
 
 ## Languages
 
@@ -178,18 +196,22 @@ src/
   services/source.ts   loads the database once at start-up, or falls back to demo data
   services/api.ts      data check, peak risk, saving runs
   state/store.tsx      the command centre's state (mode, time, selections)
-  sim/                 simulation engine 1.2, comparison, persist.ts (save payloads), tests
+  sim/                 simulation engine 1.3, comparison, persist.ts (save payloads), tests
     replan.ts, fronts.ts  Wind Shift: fronts, forecasts and the adaptive replanner
+    air.ts             aircraft: calling, flying, choosing the cell, dropping
+    setup.ts           what the setup starts with, and the run it stands for
   data/ml/             the wildlife model's results, extracted from ai_engine/ reports (Data page)
   story/               launch page: sections, the flight (earth/), 3D maps, graphs, its style sheet and colours
   viz/                 the launch page's satellite photo and painted ground (the 2D map's fallback ground too)
   command/             the workspace; goTo.ts is the one camera for 2D and 3D, freeArea.ts what the panels leave free
   modes/               one panel per command-centre mode
-  three/               3D views of the command centre: landscape.ts (realistic), scene3d.ts (plain model), open.ts chooses
+  three/               3D views of the command centre: landscape.ts (realistic), scene3d.ts (plain model), open.ts chooses;
+                       flights.ts (how aircraft fly on the picture, for 2D and 3D), film.ts (the film camera of a run)
   nilgiris/            the animals page: species, wildlife simulation, view
-    render/            the landscape itself: terrain, plants, grass, animals, sky, fire (used by both 3D views)
+    render/            the landscape itself: terrain, plants, grass, animals, sky, fire, aircraft and water (used by both 3D views)
   components/          ui kit, shell, map, map chrome, bottom dock; Brand and Settings are shared with the launch page
-    maps/              2D map: aerial.ts (ground), MapTools.tsx (buttons), spots.ts (where they go), look.ts (camera)
+    maps/              2D map: aerial.ts (ground), MapTools.tsx (buttons), spots.ts (where they go), look.ts (camera),
+                       fireLayer.ts (flames), airLayer.ts (aircraft), film2d.ts (the film camera on this map)
   i18n/                languages: the translator, lang/<code>.json, lang.css
   utils/               risk scoring, allocation, spread model, data check, geo helpers
 ```

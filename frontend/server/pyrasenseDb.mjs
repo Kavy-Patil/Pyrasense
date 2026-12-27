@@ -280,7 +280,7 @@ export function readBootstrap(db, { scenarioId = null, file = '' } = {}) {
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const num = (v, d = null) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
-const unitOf = (k) => (k.endsWith('_min') ? 'min' : k.endsWith('_ha') ? 'ha' : k.endsWith('_pct') ? '%' : 'count');
+const unitOf = (k) => (k.endsWith('_min') ? 'min' : k.endsWith('_ha') ? 'ha' : k.endsWith('_pct') ? '%' : k.endsWith('_l') ? 'L' : 'count');
 const ACTION = { verify_alert: 'verify', dismiss_alert: 'dismiss', dismiss_anomaly: 'dismiss', request_monitoring: 'request_monitoring', disrupt: 'disrupt' };
 
 function upsertConfig(db, scenarioId, cfg) {

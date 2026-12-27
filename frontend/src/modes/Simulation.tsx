@@ -2,15 +2,16 @@
 import HoldButton from '../components/vendor/react-bits/HoldButton';
 // operator, and compare detection and response strategies on identical runs.
 import { useMemo, useState } from 'react';
-import { BellRing, ChevronDown, ChevronRight, Clock, Crosshair, Hourglass, PawPrint, Truck, Dices, FastForward, Flame, HardDrive, Pause, Play, RotateCcw, SkipBack, SkipForward, Square, Wind, Wrench } from 'lucide-react';
+import { BellRing, ChevronDown, ChevronRight, Clock, Crosshair, Helicopter, Hourglass, PawPrint, Plane, Truck, Dices, FastForward, Flame, HardDrive, Pause, Play, RotateCcw, SkipBack, SkipForward, Square, Wind, Wrench } from 'lucide-react';
 import { Area, AreaChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { useStore } from '../state/store';
 import { useSim, type SaveStatus, type Speed } from '../sim/SimProvider';
 import { canSave, savedWhere } from '../services/api';
 import { sourceInfo } from '../services/source';
+import { airHere } from '../sim/air';
 import { METRIC_META } from '../sim/metrics';
-import { COMPARISON_VARIANTS, REPLAN_VARIANTS } from '../sim/params';
-import type { AlertSource, AlertState, DisruptionSpec, EventTone, FireAlert, HerdState, MetricKey, Signal, SimConfig, UnitPhase } from '../sim/types';
+import { AIR_VARIANTS, COMPARISON_VARIANTS, PARAMS, REPLAN_VARIANTS } from '../sim/params';
+import type { AircraftView, AirPhase, AirPolicy, AlertSource, AlertState, DisruptionSpec, EventTone, FireAlert, HerdState, MetricKey, Signal, SimConfig, UnitPhase } from '../sim/types';
 import type { WildlifeAnomaly } from '../types';
 import { HwSeg, Meter, Section, StateChip, Switch } from '../components/ui';
 import { C, STATE } from '../theme';
@@ -42,6 +43,23 @@ export const PHASE: Record<UnitPhase, { label: string; color: string }> = {
   building_line: { label: 'Building line', color: C.orange },
   holding: { label: 'Holding line', color: C.mist },
 };
+export const AIR_PHASE: Record<AirPhase, { label: string; color: string }> = {
+  base: { label: 'Standby', color: C.veg },
+  preparing: { label: 'Getting ready', color: C.amber },
+  inbound: { label: 'Flying in', color: C.mist },
+  working: { label: 'Bringing water', color: C.blue },
+  watching: { label: 'Circling', color: C.mist },
+  waiting: { label: 'Waiting', color: C.amber },
+  refuel: { label: 'Refuelling', color: C.amber },
+  leaving: { label: 'Flying home', color: C.mist },
+  home: { label: 'Back at base', color: C.veg },
+};
+/** What an aircraft does, in the same words on the panel and on both maps. */
+export const airDoing = (a: Pick<AircraftView, 'phase' | 'held'>) => (a.held === 'dark' ? 'Waiting for daylight' : a.held === 'wind' ? 'Waiting for less wind' : AIR_PHASE[a.phase].label);
+export const airColor = (a: Pick<AircraftView, 'phase' | 'held'>) => (a.held ? C.amber : AIR_PHASE[a.phase].color);
+/** "2 helicopters and a water plane" */
+const airWords = (p?: AirPolicy) => [p?.helicopters ? `${p.helicopters} helicopters` : '', p?.water_planes ? 'a water plane' : ''].filter(Boolean).join(' and ');
+const litres = (n: number) => `${Math.round(n).toLocaleString('en-IN')} L`;
 export const TONE: Record<EventTone, string> = {
   fire: C.red, wildlife: C.amber, camera: C.mist, satellite: '#d6d3c8', alert: C.orange, operator: C.lichen, unit: C.blue, info: C.dim,
 };
@@ -60,7 +78,7 @@ const tPlus = (m: number) => `T+${Math.floor(m / 60)}:${String(m % 60).padStart(
 const fmtMetric = (k: MetricKey, v: number | null) => {
   if (v === null) return '—';
   const u = METRIC_META[k].unit;
-  return u === 'min' ? `${Math.round(v)} min` : u === 'ha' ? `${Math.round(v)} ha` : u === '%' ? `${Math.round(v)}%` : String(Math.round(v * 10) / 10);
+  return u === 'min' ? `${Math.round(v)} min` : u === 'ha' ? `${Math.round(v)} ha` : u === '%' ? `${Math.round(v)}%` : u === 'L' ? litres(v) : String(Math.round(v * 10) / 10);
 };
 
 /** Plain words for one scheduled or injected disruption. */
@@ -101,6 +119,8 @@ export function SimulationPanel() {
   );
 }
 
+const H = PARAMS.air.helicopter;
+
 function Setup() {
   const sim = useSim();
   const { settings, setSettings, scenario, config } = sim;
@@ -128,7 +148,7 @@ function Setup() {
                   <span className="block mt-1 pl-5">
                     <span className="block text-[12px] text-mute">{sc.description}</span>
                     <span className="block text-[12px] mt-1"><span className="text-dim">Tests: </span>{sc.tests}</span>
-                    {realMap && !(sc as { from_database?: boolean }).from_database && (
+                    {realMap && !sc.real_land && !(sc as { from_database?: boolean }).from_database && (
                       <span className="block text-[11px] mt-1 text-dim">
                         Written for the demo map. Fires spread differently on the real landscape and weather (here, humid nights and light wind keep
                         them small), so this run can play out differently from its description. Compare strategies shows the range over many seeds.
@@ -176,6 +196,19 @@ function Setup() {
               {settings.strategy === 'baseline'
                 ? 'Each unit drives to the reported fire location and builds line there.'
                 : 'Units forecast the fire 6 hours ahead and cut off its head or protect threatened places.'}
+            </p>
+          </div>
+          <div>
+            <div className="label mb-1">Help from the air</div>
+            <HwSeg label="Help from the air" value={airHere() ? settings.air : 'none'} onChange={(v) => setSettings({ air: v })}
+              options={airHere() ? [{ value: 'none', label: 'None' }, { value: 'helicopters', label: '2 helicopters' }, { value: 'both', label: '+ Water plane' }] : [{ value: 'none', label: 'None' }]} />
+            <p className="text-[11px] text-dim mt-1">
+              {!airHere()
+                ? 'Aircraft are only set up for the Nilgiris: their base and their reservoirs are real places there.'
+                : settings.air === 'none'
+                  ? 'Crews on the ground fight the fire alone.'
+                  : `Two helicopters stand by at ${H.base.name} and carry ${litres(H.litres)} a trip from ${H.reservoir.name}, ${Math.round(Math.hypot(H.reservoir.east_km, H.reservoir.south_km))} km away. They come once a fire is verified, fly by day and stay down in strong wind.`}
+              {airHere() && settings.air === 'both' && ` The water plane scoops ${litres(PARAMS.air.water_plane.litres)} from ${PARAMS.air.water_plane.reservoir.name}. As far as we know India has none, so this shows what one could do.`}
             </p>
           </div>
           <div>
@@ -239,7 +272,7 @@ function Live() {
             <div className="text-[13px] font-semibold truncate">{config.name}</div>
             <div className="text-[11px] text-dim">
               {config.policy.signals.map((s) => SIGNALS.find((x) => x.id === s)!.label).join(' + ') || 'No alert signals'} , {' '}
-              {config.policy.strategy} response, {config.policy.replan === 'adaptive' ? 'adaptive replanning' : 'original plan'}, {manual ? 'you decide' : 'written policy'}, seed {config.seed}
+              {config.policy.strategy} response, {config.policy.replan === 'adaptive' ? 'adaptive replanning' : 'original plan'}, {manual ? 'you decide' : 'written policy'}{config.policy.air ? `, ${airWords(config.policy.air)}` : ''}, seed {config.seed}
             </div>
           </div>
           <button className="btn !min-h-8" onClick={sim.start} title="Run again with the same setup"><RotateCcw size={14} /></button>
@@ -291,6 +324,7 @@ function Live() {
         </Section>
       )}
 
+      {frame.aircraft.length > 0 && <Aircraft />}
       {!engine.done && <DisruptNow />}
       <WindShiftLog />
 
@@ -326,6 +360,49 @@ function Live() {
 
       {done && engine.summary && <Results />}
     </>
+  );
+}
+
+const AIR_ICON = { helicopter: Helicopter, water_plane: Plane } as const;
+/** What comes next for an aircraft. */
+function airNext(a: AircraftView): string {
+  const at = a.next_min === null ? '' : tPlus(Math.round(a.next_min)), s = PARAMS.air[a.kind];
+  if (a.held === 'wind') return `at ${a.phase === 'preparing' ? s.base.name : s.reservoir.name}, the limit is ${s.max_wind_m_s} m/s`;
+  if (a.held === 'dark') return `at ${a.phase === 'preparing' ? s.base.name : s.reservoir.name}, first light at ${at}`;
+  if (a.phase === 'base' || a.phase === 'home') return `at ${s.base.name}`;
+  return `${{ preparing: 'takes off', inbound: 'over the fire', working: 'over the fire', watching: 'looks again', refuel: 'flies again', leaving: 'lands', waiting: 'tries again' }[a.phase]} at ${at}`;
+}
+
+/** Live: helicopters and water planes, what they have dropped and where they are off to. */
+function Aircraft() {
+  const { frame } = useSim();
+  const { flyToCell } = useStore();
+  if (!frame) return null;
+  const { air, aircraft } = frame;
+  return (
+    <Section title="Aircraft" aside={<SimBadge />}>
+      <div className="grid grid-cols-3 gap-3">
+        <Stat k="Loads dropped" v={String(air.drops)} />
+        <Stat k="Water" v={litres(air.litres)} color={air.litres ? C.blue : undefined} />
+        <Stat k="Put out" v={`${air.out_ha} ha`} color={air.out_ha ? C.blue : undefined} />
+      </div>
+      <ul className="flex flex-col mt-2">
+        {aircraft.map((a) => {
+          const Icon = AIR_ICON[a.kind], color = airColor(a);
+          return (
+            <li key={a.id} className="border-b border-line last:border-b-0">
+              <button className="w-full text-left flex items-start gap-2 py-1.5 text-[12px] enabled:hover:bg-s2" disabled={!a.target} title={a.target ? 'Show where its water goes' : undefined} onClick={() => a.target && flyToCell(a.target[0], a.target[1], 14)}>
+                <Icon size={15} className="flex-none mt-[1px]" style={{ color }} aria-hidden />
+                <span className="flex-1 min-w-0">
+                  <span className="flex items-center gap-2"><span className="flex-1 truncate">{a.name}</span><span className="flex-none" style={{ color }}>{airDoing(a)}</span></span>
+                  <span className="flex gap-2 text-[11px] text-dim"><span className="flex-1">{a.drops === 1 ? '1 load' : `${a.drops} loads`}, {litres(a.litres)}</span><span className="flex-none">{airNext(a)}</span></span>
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </Section>
   );
 }
 
@@ -445,14 +522,14 @@ const RESULT_KEYS: MetricKey[] = [
 function Results() {
   const { engine } = useSim();
   const s = engine!.summary!;
-  const keys = s.metrics.first_disruption_min === null ? RESULT_KEYS : [...RESULT_KEYS, ...WIND_KEYS];
+  const keys = [...RESULT_KEYS, ...(s.metrics.air_drops === null ? [] : AIR_KEYS), ...(s.metrics.first_disruption_min === null ? [] : WIND_KEYS)];
   return (
     <Section title="Run results" aside={<SimBadge />}>
       <p className="text-[11px] text-dim mb-2">Times are minutes after the fire started. Rows marked truth use knowledge the system did not have.</p>
       <table className="w-full text-[12px]">
         <tbody>
           {keys.map((k) => (
-            <tr key={k} className={`border-b border-line last:border-b-0 ${k === WIND_KEYS[0] ? 'border-t-2 border-t-line2' : ''}`}>
+            <tr key={k} className={`border-b border-line last:border-b-0 ${k === WIND_KEYS[0] || k === AIR_KEYS[0] ? 'border-t-2 border-t-line2' : ''}`}>
               <td className="py-1 text-mute">{METRIC_META[k].label}{METRIC_META[k].truth && <span className="text-dim">, truth</span>}</td>
               <td className="py-1 text-right font-mono">{fmtMetric(k, s.metrics[k])}</td>
             </tr>
@@ -472,28 +549,34 @@ const WIND_KEYS: MetricKey[] = [
   'replans', 'units_reassigned', 'replan_evaluations', 'unit_busy_after_disruption_pct', 'fronts_planned_max',
 ];
 
+const AIR_KEYS: MetricKey[] = ['air_first_drop_min', 'air_drops', 'air_water_l', 'air_put_out_ha'];
+
 const COMPARE_KEYS: MetricKey[] = ['first_alert_min', 'first_unit_arrival_min', 'containment_min', 'final_area_ha', 'assets_reached', 'false_anomalies'];
 const REPLAN_KEYS: MetricKey[] = [
   'area_added_after_disruption_ha', 'final_area_ha', 'assets_reached_after_disruption', 'assets_reached', 'replans', 'units_reassigned', 'unit_busy_after_disruption_pct',
 ];
+const AIR_COMPARE_KEYS: MetricKey[] = ['final_area_ha', 'containment_min', 'assets_reached', 'first_unit_arrival_min', ...AIR_KEYS];
 
 function Comparison() {
   const sim = useSim();
   const c = sim.compare;
   const r = c.result;
-  const replanMode = c.mode === 'replan';
+  const replanMode = c.mode === 'replan', airMode = c.mode === 'air';
   const hasDisruption = !!sim.config.disruptions?.length;
-  const keys = replanMode ? REPLAN_KEYS : COMPARE_KEYS;
+  const keys = replanMode ? REPLAN_KEYS : airMode ? AIR_COMPARE_KEYS : COMPARE_KEYS;
+  const ha = (i: number, k: MetricKey) => r!.variants[i].runs.map((x) => x.metrics[k]);
   return (
     <Section title="Compare strategies" aside={<SimBadge />}>
       <div className="mb-2">
         <HwSeg label="What to compare" value={c.mode} onChange={c.setMode}
-          options={[{ value: 'strategies', label: 'Detection and response' }, { value: 'replan', label: 'Original vs Adaptive' }]} />
+          options={[{ value: 'strategies', label: 'Detection' }, { value: 'replan', label: 'Replanning' }, ...(airHere() ? [{ value: 'air' as const, label: 'Aircraft' }] : [])]} />
       </div>
       <p className="text-[12px] text-mute mb-2">
         {replanMode
-          ? <>Runs this scenario {c.seeds} times with the first plan kept, and {c.seeds} times with adaptive replanning. Each seed gives both the same fire, weather, disruptions, cameras and units; only the replanning differs.</>
-          : <>Runs this scenario {c.seeds} times for each of four setups. Every setup gets the same fire, weather, animals, cameras and units on each seed; only the signals and response differ.</>}
+          ? <>Runs this scenario {c.seeds} times with the first plan kept, and {c.seeds} times with adaptive replanning. Each seed gives both the same fire, weather, disruptions, cameras and units; only the replanning differs.{sim.config.policy.air ? ' Aircraft stay on the ground in this comparison.' : ''}</>
+          : airMode
+          ? <>Runs this scenario {c.seeds} times each with crews only, with two helicopters, and with a water plane as well. Every seed gives all three the same fire, weather, cameras and units; only the aircraft differ.</>
+          : <>Runs this scenario {c.seeds} times for each of four setups. Every setup gets the same fire, weather, animals, cameras and units on each seed; only the signals and response differ.{sim.config.policy.air ? ' Aircraft stay on the ground in this comparison.' : ''}</>}
       </p>
       {replanMode && !hasDisruption && (
         <p className="text-[12px] text-amber mb-2">This scenario has no scheduled disruption, so replanning only reacts to new fires and wind drift. Pick Wind Shift to see it under a disruption.</p>
@@ -536,7 +619,7 @@ function Comparison() {
                       return (
                         <td key={v.short} className="py-1 pl-2 text-right font-mono whitespace-nowrap" title={`Happened in ${st.n_happened} of ${st.n} runs`}>
                           <span style={{ color: isBest ? C.mist : undefined }}>{fmtMetric(k, st.median)}</span>
-                          {st.median !== null && st.p25 !== st.p75 && <span className="block text-dim">{Math.round(st.p25!)}–{Math.round(st.p75!)}</span>}
+                          {st.median !== null && st.p25 !== st.p75 && <span className="block text-dim">{Math.round(st.p25!).toLocaleString('en-IN')}–{Math.round(st.p75!).toLocaleString('en-IN')}</span>}
                           {st.n_happened < st.n && <span className="block text-dim">{st.n_happened}/{st.n} runs</span>}
                         </td>
                       );
@@ -547,8 +630,9 @@ function Comparison() {
             </tbody>
           </table>
           <p className="text-[11px] text-dim mt-2">
-            {(replanMode ? REPLAN_VARIANTS : COMPARISON_VARIANTS).map((v) => v.name).join(', ')}. Times are minutes after ignition. Blue marks the better median where lower or higher is better.
-            {replanMode && r.variants.length === 2 && <> {pairedLine(r.variants[0].runs.map((x) => x.metrics.area_added_after_disruption_ha), r.variants[1].runs.map((x) => x.metrics.area_added_after_disruption_ha))}</>}
+            {(replanMode ? REPLAN_VARIANTS : airMode ? AIR_VARIANTS : COMPARISON_VARIANTS).map((v) => v.name).join(', ')}. Times are minutes after ignition. Blue marks the better median where lower or higher is better.
+            {replanMode && r.variants.length === 2 && <> {pairedLine('adaptive burned less after the disruption', ha(0, 'area_added_after_disruption_ha'), ha(1, 'area_added_after_disruption_ha'))}</>}
+            {airMode && r.variants.length === 3 && <> {pairedLine('less burned with two helicopters', ha(0, 'final_area_ha'), ha(1, 'final_area_ha'))} {pairedLine('less burned with the water plane as well', ha(0, 'final_area_ha'), ha(2, 'final_area_ha'))}</>}
             {' '}These numbers describe this simulation under its assumptions, not real-world performance. Took {(r.ms / 1000).toFixed(1)} s.
           </p>
         </div>
@@ -557,8 +641,8 @@ function Comparison() {
   );
 }
 
-/** Seed-by-seed: how often adaptive burned less after the disruption than the original plan. */
-function pairedLine(orig: (number | null)[], adapt: (number | null)[]) {
+/** Seed-by-seed: how often the second setup burned less than the first. what: that, in words. */
+function pairedLine(what: string, orig: (number | null)[], adapt: (number | null)[]) {
   let better = 0, equal = 0, worse = 0;
   const diffs: number[] = [];
   orig.forEach((o, i) => {
@@ -570,7 +654,7 @@ function pairedLine(orig: (number | null)[], adapt: (number | null)[]) {
   if (!diffs.length) return '';
   diffs.sort((x, y) => x - y);
   const m = diffs.length % 2 ? diffs[(diffs.length - 1) / 2] : (diffs[diffs.length / 2 - 1] + diffs[diffs.length / 2]) / 2;
-  return `Seed by seed, adaptive burned less after the disruption in ${better} of ${diffs.length} runs, the same in ${equal} and more in ${worse} (median difference ${m > 0 ? '+' : ''}${Math.round(m * 10) / 10} ha).`;
+  return `Seed by seed, ${what} in ${better} of ${diffs.length} runs, the same in ${equal} and more in ${worse} (median difference ${m > 0 ? '+' : ''}${Math.round(m * 10) / 10} ha).`;
 }
 
 /** The disruptions written into the scenario (Setup). */
@@ -727,13 +811,14 @@ export function SimStatusStrip() {
   const awaiting = f?.alerts.filter((a) => a.state === 'potential_fire').length ?? 0;
   const firstAlert = f?.alerts[0];
   const committed = f?.units.filter((u) => u.phase === 'en_route' || u.phase === 'building_line' || u.phase === 'holding').length ?? 0;
+  const flying = f?.aircraft.filter((a) => a.phase === 'inbound' || a.phase === 'working' || a.phase === 'watching').length ?? 0;
   const items = [
     { k: 'Simulated time', icon: Clock, v: f ? `${ist(f.utc)} IST` : '—', sub: f ? tPlus(f.t_min) : 'not started' },
     { k: 'Fire (truth)', icon: Flame, v: f ? `${f.burning_ha + f.burned_ha} ha` : '—', sub: f ? `${f.burning_ha} ha burning` : '', color: f?.burning_ha ? C.red : undefined },
     { k: 'First alert', icon: BellRing, v: firstAlert ? tPlus(firstAlert.raised_min) : '—', sub: firstAlert ? SOURCE_LABEL[firstAlert.source_kind] : 'none yet' },
     { k: 'Awaiting decision', icon: Hourglass, v: String(awaiting), sub: awaiting ? 'potential fire' : 'queue clear', color: awaiting ? C.orange : undefined },
     { k: 'Wildlife anomalies', icon: PawPrint, v: String(f?.anomalies.filter((a) => a.state !== 'dismissed').length ?? 0), sub: `${f?.anomalies.filter((a) => a.state === 'dismissed').length ?? 0} dismissed` },
-    { k: 'Units committed', icon: Truck, v: f ? `${committed} / ${f.units.filter((u) => u.phase !== 'unavailable').length}` : '—', sub: s?.metrics.containment_min != null ? `contained in ${s.metrics.containment_min} min` : '' },
+    { k: 'Units committed', icon: Truck, v: f ? `${committed} / ${f.units.filter((u) => u.phase !== 'unavailable').length}` : '—', sub: s?.metrics.containment_min != null ? `contained in ${s.metrics.containment_min} min` : flying ? `${flying} aircraft flying` : '' },
   ];
   return (
     <div className="flex gap-0.5 p-1 overflow-x-auto scroll-thin">
@@ -748,7 +833,7 @@ export function SimPlayback() {
   const { engine, tick, maxTick, frame } = sim;
   const marks = useMemo(() => {
     if (!engine) return [];
-    const keep: Record<string, string> = { ignition: C.red, alert_raised: C.orange, verified: C.red, dispatched: C.blue, contained: C.veg, anomaly_created: C.amber, satellite_detection: '#d6d3c8', disruption: C.lichen, replan: C.mist };
+    const keep: Record<string, string> = { ignition: C.red, alert_raised: C.orange, verified: C.red, dispatched: C.blue, air_first: C.blue, contained: C.veg, anomaly_created: C.amber, satellite_detection: '#d6d3c8', disruption: C.lichen, replan: C.mist };
     const seen = new Set<string>();
     return sim.events.filter((e) => keep[e.kind] && !seen.has(`${e.kind}${e.tick}`) && seen.add(`${e.kind}${e.tick}`))
       .map((e) => ({ tick: e.tick, color: keep[e.kind], label: e.text }));
@@ -757,8 +842,10 @@ export function SimPlayback() {
   const simulated = engine ? Math.min(engine.w.tick, maxTick) : 0;
   if (!engine) {
     return (
-      <div className="flex items-center gap-3 px-3 h-14 text-[13px] text-mute">
-        <Play size={14} /> Choose a scenario in the panel and press Run simulation.
+      <div className="flex items-center gap-3 px-3 py-2 min-h-14 text-[13px] text-mute">
+        <span className="flex-1 min-w-0">Choose a scenario in the panel and press Run simulation.</span>
+        {/* here as well: in a narrow window the panel is folded away, and in a low one its button lies below the scenarios */}
+        <button type="button" className="btn btn-primary flex-none" onClick={sim.start}><Play size={14} /> Run simulation</button>
       </div>
     );
   }
@@ -797,7 +884,7 @@ export function SimFireChart() {
   const sim = useSim();
   const { engine } = sim;
   const rows = useMemo(
-    () => (engine ? engine.frames.map((f) => ({ t: f.t_min, burning: f.burning_ha, burned: f.burned_ha })) : []),
+    () => (engine ? engine.frames.map((f) => ({ t: f.t_min, burning: f.burning_ha, burned: f.burned_ha - f.air.out_ha, wet: f.air.out_ha })) : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [engine, sim.version],
   );
@@ -808,9 +895,12 @@ export function SimFireChart() {
   const refs = [
     { at: mark(s?.metrics.first_alert_min ?? null), label: 'alert', color: C.orange },
     { at: mark(s?.metrics.first_unit_arrival_min ?? null), label: 'units', color: C.blue },
+    { at: mark(s?.metrics.air_first_drop_min ?? null), label: 'water', color: C.blue },
     { at: mark(s?.metrics.containment_min ?? null), label: 'contained', color: C.veg },
     { at: engine.w.firstDisruptionMin, label: 'disruption', color: C.lichen },
-  ].filter((r) => r.at !== null);
+  ].filter((r) => r.at !== null).sort((a, b) => a.at! - b.at!).map((r) => ({ ...r, down: 0 }));
+  // names of marks that stand close together go one below the other
+  refs.forEach((r, i) => { const near = refs.slice(0, i).filter((q) => r.at! - q.at! < sim.config.duration_min * 0.14).map((q) => q.down); while (near.includes(r.down)) r.down++; });
   return (
     <div className="p-3 min-w-0 flex flex-col">
       <div className="flex items-center justify-between mb-1">
@@ -818,6 +908,7 @@ export function SimFireChart() {
         <span className="flex gap-3 text-[11px] text-mute">
           <span className="flex items-center gap-1"><span className="w-3 h-[6px]" style={{ background: C.red }} />Burning</span>
           <span className="flex items-center gap-1"><span className="w-3 h-[6px]" style={{ background: '#6b3a2a' }} />Burned out</span>
+          {engine.w.aircraft.length > 0 && <span className="flex items-center gap-1"><span className="w-3 h-[6px]" style={{ background: C.blue }} />Put out from the air</span>}
         </span>
       </div>
       <div className="flex-1 min-h-[96px]">
@@ -828,9 +919,10 @@ export function SimFireChart() {
             <YAxis stroke="#6f7880" fontSize={11} tickLine={false} width={38} />
             <Tooltip contentStyle={{ background: '#15181b', border: '1px solid #3a424a', borderRadius: 4, fontSize: 12 }} labelFormatter={(v) => tPlus(Number(v))} />
             <Area type="stepAfter" dataKey="burned" stackId="a" stroke="#6b3a2a" fill="#6b3a2a" fillOpacity={0.8} isAnimationActive={false} />
+            {engine.w.aircraft.length > 0 && <Area type="stepAfter" dataKey="wet" stackId="a" stroke={C.blue} fill={C.blue} fillOpacity={0.7} isAnimationActive={false} />}
             <Area type="stepAfter" dataKey="burning" stackId="a" stroke={C.red} fill={C.red} fillOpacity={0.7} isAnimationActive={false} />
             {sim.frame && <ReferenceLine x={sim.frame.t_min} stroke="#ece9e1" strokeDasharray="3 3" />}
-            {refs.map((r) => <ReferenceLine key={r.label} x={r.at!} stroke={r.color} label={{ value: r.label, fill: r.color, fontSize: 10, position: 'insideTopRight' }} />)}
+            {refs.map((r) => <ReferenceLine key={r.label} x={r.at!} stroke={r.color} label={{ value: r.label, fill: r.color, fontSize: 10, position: 'insideTopRight', dy: r.down * 11 }} />)}
           </AreaChart>
         </ResponsiveContainer>
       </div>
@@ -842,7 +934,7 @@ export function SimEventLog() {
   const sim = useSim();
   const { flyToCell } = useStore();
   const [all, setAll] = useState(false);
-  const noisy = new Set(['camera_detection', 'satellite_pass', 'fire_area_milestone', 'evidence_added', 'alert_merged', 'monitoring_ack']);
+  const noisy = new Set(['camera_detection', 'satellite_pass', 'fire_area_milestone', 'evidence_added', 'alert_merged', 'monitoring_ack', 'air_drop']);
   const rows = sim.events.filter((e) => all || !noisy.has(e.kind)).slice(-60).reverse();
   return (
     <div className="p-3 min-w-0 flex flex-col">
@@ -872,7 +964,7 @@ export function SimEventLog() {
 
 // ---------- map legend ----------
 export function SimLegend() {
-  const { showTruth, setShowTruth } = useSim();
+  const { showTruth, setShowTruth, engine, config } = useSim();
   const sw = (color: string, label: string, shape: 'sq' | 'line' | 'dot' = 'sq') => (
     <div className="flex items-center gap-2">
       <span style={{ width: 14, height: shape === 'line' ? 3 : 10, background: color, borderRadius: shape === 'dot' ? 6 : 1, flex: 'none', boxShadow: 'inset 0 0 0 1px rgba(238,242,246,.2)' }} />
@@ -890,6 +982,13 @@ export function SimLegend() {
         {sw('#ff7a2a', 'Fire front')}
         {sw('#231d1a', 'Burnt ground')}
         {sw(C.mist, 'Fire line built by units', 'line')}
+        {(engine ? engine.w.aircraft.length > 0 : !!config.policy.air) && (
+          <>
+            {sw(C.blue, 'Put out by water from the air')}
+            {sw(C.blue, 'Way of the aircraft to their reservoir', 'line')}
+            <div className="text-[11px] text-dim">Aircraft fly their real way, but fewer rounds than the run counts: a round takes about 16 minutes, too fast for the eye in a time-lapse.</div>
+          </>
+        )}
       </div>
       {showTruth && (
         <div className="flex flex-col gap-1">

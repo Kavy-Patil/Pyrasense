@@ -6,6 +6,7 @@ import { computeRisk } from '../utils/risk';
 import { N } from '../utils/spread';
 import { HERDS } from './params';
 import { Fire, FIRE_BURNED, FIRE_BURNING, FIRE_LINE, nearestBurnable } from './fire';
+import { airAttack, airViews, callAircraft, cellsOut, makeAircraft } from './air';
 import { cameraCaptures, cameraView, makeCameras, processRequests, warmupBaselines } from './cameras';
 import { detectAnomalies } from './detector';
 import { directAlerts, gatherEvidence, onAnomalyCreated } from './investigation';
@@ -22,8 +23,9 @@ import { emit, nextId as nextIdFor, tMinOf, utcAt, type OperatorAction, type Sim
  * 1.2: the wind-model fixes of the Python engine 1.2 (docs/WIND_SHIFT.md §4a): `reweather` keeps each in-flight edge's
  *      real rate history and decides line slowdowns when the fire leaves a cell; the replanner ignores fires nobody
  *      has reported.
+ * 1.3: aircraft (policy.air, sim/air.ts). Without them every result is the same as in 1.2. The Python engine has none yet.
  */
-export const ENGINE_VERSION = '1.2';
+export const ENGINE_VERSION = '1.3';
 
 function weatherAt(w: World, tMin: number): TickWeather {
   const s = w.series;
@@ -106,6 +108,7 @@ export class Engine {
       ignitions: [], shifts: [], scheduled: [...(cfg.disruptions ?? [])].filter((d) => typeof d.at_min === 'number').sort((a, b) => a.at_min! - b.at_min!),
       disruptions: [], replans: [], planMade: false, planWeather: null, deferred: [], unitsReassigned: 0, evaluations: 0,
       firstDisruptionMin: null, areaAtDisruption: null, assetsAtDisruption: 0,
+      aircraft: makeAircraft(policy.air), drops: [], airCalls: 0,
     };
     w.weather = weatherAt(w, 0);
     this.w = w;
@@ -150,7 +153,8 @@ export class Engine {
         emit(w, 'ignition', 'fire', `Fire ignites at ${g.row}, ${g.col} (${w.terrain[g.row * GRID.cols + g.col].land_cover}). Simulation truth: the system does not know this.`, { row: g.row, col: g.col });
       }
     }
-    w.fire.advance(t1, { wind_speed_m_s: w.weather.wind_speed_m_s, wind_from_deg: w.weather.wind_from_deg, rh_pct: w.weather.relative_humidity_pct });
+    airAttack(w, t0, t1, fireW(w.weather)); // every drop lands on the fire as it stands at that minute
+    w.fire.advance(t1, fireW(w.weather));
     this.updateFireStats(t1);
     // 5. Units, and initial-attack containment.
     moveUnits(w);
@@ -171,6 +175,7 @@ export class Engine {
     // 11. Operator and response. Adaptive runs re-plan when a new front is reported or the wind has moved.
     autoOperator(w);
     dispatchOnAlerts(w);
+    callAircraft(w);
     if (w.planMade && !w.planWeather) w.planWeather = { ...w.weather };
     if (w.policy.replan === 'adaptive' && w.planMade) {
       const reasons = w.deferred.splice(0).map((id) => {
@@ -255,19 +260,20 @@ export class Engine {
     if (action.kind === 'disrupt') { this.w.queue.push(action); return; }
     applyAction(this.w, action);
     dispatchOnAlerts(this.w);
+    callAircraft(this.w);
     if (this.record && this.frames.length) this.frames[this.frames.length - 1] = this.snapshot();
   }
 
   private updateFireStats(T: number) {
     const w = this.w;
-    const { arrival, burnMin } = w.fire;
+    const { arrival, burnMin, outAt } = w.fire;
     const burning: number[] = [];
     let ignited = 0, burned = 0;
     for (let k = 0; k < N; k++) {
       const a = arrival[k];
       if (a > T) continue;
       ignited++;
-      if (T < a + burnMin[k]) burning.push(k); else burned++;
+      if (T < a + burnMin[k] && T < outAt[k]) burning.push(k); else burned++;
     }
     w.burning = burning;
     w.ignited = ignited;
@@ -294,6 +300,8 @@ export class Engine {
       burning_ha: w.burning.length, burned_ha: w.burned, line_cells: line,
       herds: w.herds.map(herdView),
       units: w.units.map((u) => unitView(u, t)),
+      aircraft: airViews(w),
+      air: { drops: w.drops.length, litres: w.drops.reduce((s, d) => s + d.litres, 0), out_ha: w.drops.length ? cellsOut(w, t) : 0 },
       cameras: w.cameras.map(cameraView),
       anomalies: w.anomalies.map(({ a }) => ({
         ...a, location: { ...a.location }, track: a.track.map((p) => [p[0], p[1]] as [number, number]),
@@ -329,6 +337,8 @@ export class Engine {
     for (const hd of w.herds) { add(hd.row); add(hd.col); add(hd.state); }
     for (const u of w.units) { add(u.phase); add(u.arrivalMin ?? -1); add(u.pos[0]); add(u.pos[1]); add(u.failed ? 1 : 0); }
     for (const c of w.cameras) { add(c.sampling); }
+    for (const a of w.aircraft) { add(a.phase); add(a.next ?? -1); add(a.drops); }
+    if (w.aircraft.length) for (let k = 0; k < N; k++) add(w.fire.outAt[k]);
     for (const a of w.anomalies) { add(a.a.id); add(a.a.state); }
     for (const a of w.alerts) { add(a.id); add(a.state); }
     add(w.events.length);

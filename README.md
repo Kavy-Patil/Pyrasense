@@ -6,13 +6,13 @@ simulation number as "in this simulation", never as real-world performance.
 
 | Folder | What it is | Who |
 |---|---|---|
-| `frontend/` | The website: launch page, command centre with the realistic 3D landscape, the 50 animals of the Nilgiris in 3D, and the browser simulation engine 1.2 (with Wind Shift). Start here: [frontend/README.md](frontend/README.md) | frontend |
+| `frontend/` | The website: launch page, command centre with the realistic 3D landscape, the 50 animals of the Nilgiris in 3D, and the browser simulation engine 1.3 (with Wind Shift and aircraft). Start here: [frontend/README.md](frontend/README.md) | frontend |
 | `database/` | The SQLite database the website runs on (`pyrasense_demo.db`, Alembic revision `5b1f3c9d2e7a`), its SQL dump, schema and export notes | backend team |
 | `backend/` | Python FastAPI backend: 40-table schema, loader, the Python simulation engine 1.2 with Wind Shift, API | backend team |
 | `ai_engine/` | Wildlife-movement anomaly model (Isolation Forest on real elephant GPS tracks), its training code, reports and model card | backend team |
 | `data/prepared/nilgiris_public_2021/` | The public data pack the database was built from | backend team |
 | `data/prepared/nilgiris_public_2021_v1/` | The earlier data pack (schema 1.0), kept for `scripts/validate_data.py` and `tests/` | data starter |
-| `docs/` | Build spec (`PYRASENSE_HANDOFF.md`), database reference (`DATABASE.md`), Wind Shift design (`WIND_SHIFT.md`), pre-integration audit, data plan | both |
+| `docs/` | Build spec (`PYRASENSE_HANDOFF.md`), database reference (`DATABASE.md`), Wind Shift design (`WIND_SHIFT.md`), aircraft: rules, sources and results (`AIRCRAFT.md`), pre-integration audit, data plan | both |
 | `scripts/`, `config/`, `tests/` | Data-pack builder, export and packaging scripts, organiser-data adapter and its tests. `scripts/earth/` makes the satellite pictures and checks the real fire of 7 March 2021; `scripts/preview/` photographs the command centre for the first page | both |
 | `data/raw/` | The downloaded originals (62 MB; in the zip, **not in the git repository**): elephant GPS tracks of Kruger NP (Movebank, CC0), NASA FIRMS fire detections (India 2021, South Africa 2007 to 2009), heights, land cover and weather of the study area. Only needed to retrain the model or rebuild the data pack: [ai_engine/DATASETS.md](ai_engine/DATASETS.md) says how to fetch them again | backend team |
 | `archive/before-backend-merge/` | Our files exactly as they were before the backend team's project was merged in | — |
@@ -35,7 +35,7 @@ SQLite) and saves simulation runs into a local working copy, `database/pyrasense
 from an older database revision, it is renamed to `pyrasense_local.before-<revision>.db` and a fresh copy is made.
 
 Checks (from `frontend/`): `npm run build`, `npm run sim:test`, `npm run grid:test`, `npm run db:test`,
-`npm run wind:test`, `npm run wildlife:test`, `npm run fire3d:test`, `npm run lang:check`.
+`npm run wind:test`, `npm run air:test`, `npm run wildlife:test`, `npm run fire3d:test`, `npm run lang:check`.
 
 The site speaks English and 11 Indian languages: open **Settings** (gear, top right). How to correct or add a text is in
 `frontend/README.md`, under Languages.

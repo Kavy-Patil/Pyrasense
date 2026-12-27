@@ -69,7 +69,8 @@ export function TopBar({ search, left }: { search?: ReactNode; left?: ReactNode 
   const replay = hour !== NOW_INDEX;
 
   return (
-    <header className="flex flex-wrap sm:flex-nowrap items-center gap-2 relative z-30 flex-none pointer-events-none [&>*]:pointer-events-auto">
+    // a second row where one is not enough; from 880px on the search box gives way instead
+    <header className="flex flex-wrap min-[880px]:flex-nowrap items-center gap-2 relative z-30 flex-none pointer-events-none [&>*]:pointer-events-auto">
       <EarthBar tight>{search}</EarthBar>
       {left}
       <div className="hidden sm:block flex-1 !pointer-events-none" />

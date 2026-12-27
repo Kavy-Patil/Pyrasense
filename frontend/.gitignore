@@ -8,5 +8,6 @@ dist-online
 
 .dbtest
 .windtest
+.airtest
 .wildlifetest
 .fire3dtest

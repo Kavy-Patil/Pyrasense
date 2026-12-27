@@ -10,6 +10,9 @@ import { BOUNDS, cellCenter, cellCorner, cellPolygon, lngLatToCell } from '../..
 import { C, DEVICE_STATUS, STATE, UNIT_STATUS } from '../../theme';
 import { composeBase, contourLines, gridCorners, hatchLines, themeImage } from './baseImage';
 import { addAerial, corners, PICTURE_BOUNDS, PICTURE_ZOOM } from './aerial';
+import { followPlace } from '../../command/goTo';
+import { AirLayer, lakeCell } from './airLayer';
+import { MapFilm } from './film2d';
 import { FireLayer } from './fireLayer';
 import { facePin, iconPin } from './pinHtml';
 import { steer } from './look';
@@ -21,7 +24,8 @@ import { along, builtAt, FRONT_MIN, type BuiltLine } from '../../three/built';
 import { mapped } from '../../three/open';
 import { useSim } from '../../sim/SimProvider';
 import { ALERT_STATE, HERD_STATE, PHASE } from '../../modes/Simulation';
-import type { CameraView } from '../../sim/types';
+import { PARAMS } from '../../sim/params';
+import type { AircraftKind, CameraView } from '../../sim/types';
 import { shortSpecies } from '../../sim/world';
 import { useCellClick } from './useCellClick';
 
@@ -259,6 +263,7 @@ export default function MapCanvas({ onHover, covered, labels }: { onHover: (cell
   // in the mapped Nilgiris the ground is the aerial picture; elsewhere it is drawn from the cells
   const [real] = useState(mapped);
   const fireRef = useRef<FireLayer | null>(null);
+  const airRef = useRef<AirLayer | null>(null);
   // numbers of the animals' portraits; the list of species comes with the 3D code, so it is fetched apart
   const [faceOf, setFaceOf] = useState<((species: string | null) => number) | null>(null);
   useEffect(() => {
@@ -324,6 +329,7 @@ export default function MapCanvas({ onHover, covered, labels }: { onHover: (cell
       m.addLayer({ id: 'lines', type: 'line', source: 'lines', layout: { 'line-cap': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-width': 3, 'line-opacity': 1 } });
       m.addLayer({ id: 'hover', type: 'line', source: 'hover', paint: { 'line-color': '#ffffff', 'line-width': 1, 'line-opacity': 0.7 } });
       m.addLayer({ id: 'sel', type: 'line', source: 'sel', paint: { 'line-color': C.amber, 'line-width': 2 } });
+      airRef.current = new AirLayer(m, 'lines-edge');
       m.addLayer({ id: 'frame-edge', type: 'line', source: 'frame', paint: { 'line-color': '#eef2f6', 'line-opacity': 0.55, 'line-width': 1.2 } });
       m.resize();
       m.setPadding(freeInsets());
@@ -347,7 +353,7 @@ export default function MapCanvas({ onHover, covered, labels }: { onHover: (cell
     });
     mapRef.current = m;
     if (import.meta.env.DEV) Object.assign(window, { __pyra2d: m });
-    return () => { mapRef.current = null; fireRef.current = null; m.remove(); };
+    return () => { mapRef.current = null; fireRef.current = null; airRef.current?.dispose(); airRef.current = null; m.remove(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -403,12 +409,13 @@ export default function MapCanvas({ onHover, covered, labels }: { onHover: (cell
     if (!map) return;
     const src = (id: string) => map.getSource(id) as GeoJSONSource;
     const f = live.frame, e = live.engine;
+    airRef.current?.set(simMode ? f : null, e?.w.drops ?? []);
     if (!simMode || !f || !e) {
       for (const id of ['simsat', 'simtracks', 'simroutes']) src(id).setData(EMPTY);
       if (simMode) { src('lines').setData(EMPTY); fireRef.current?.set(null); }
       return;
     }
-    fireRef.current?.set({ arrival: e.w.fire.arrival, stay: e.w.fire.burnMin, minute: f.t_min, from: f.weather.wind_from_deg, speed: f.weather.wind_speed_m_s, every: 0 });
+    fireRef.current?.set({ arrival: e.w.fire.arrival, stay: e.w.fire.stay(), wet: e.w.drops.length ? e.w.fire.outAt : null, minute: f.t_min, from: f.weather.wind_from_deg, speed: f.weather.wind_speed_m_s, every: 0 });
     src('lines').setData(fc(lineFeatures(builtAt(e.w.dispatches, e.w.fire.lines, f.t_min), C.mist)));
     src('simsat').setData(fc(e.w.sat.filter((d) => d.tick <= f.tick).map((d) => feat(
       { type: 'Polygon', coordinates: [rectFromCells([[d.footprint[0], d.footprint[1]], [d.footprint[2], d.footprint[3]]])] },
@@ -435,7 +442,22 @@ export default function MapCanvas({ onHover, covered, labels }: { onHover: (cell
     });
     (map.getSource('lines') as GeoJSONSource).setData(fc((both ? [out.baseline, out.optimised] : [first]).flatMap((st) => lineFeatures(builtAt(st.dispatch, null, m), st.strategy === 'optimised' ? C.mist : '#e8eaec'))));
   }, [map, simMode, mode, out, sim.minute, sim.view, sim.params, data.terrain.length]);
-  useEffect(() => { fireRef.current?.cover(covered); }, [map, covered]);
+  useEffect(() => { fireRef.current?.cover(covered); airRef.current?.cover(covered); }, [map, covered]);
+
+  // ---------- the film camera of a run, while no 3D view lies over the map (film2d.ts) ----------
+  const filmRef = useRef<MapFilm | null>(null), { setFilm, setCaption, tempo } = live;
+  useEffect(() => {
+    if (!map) return;
+    const film = new MapFilm(map, { flights: () => ({ list: airRef.current?.now ?? [], speed: airRef.current?.speed ?? 1 }), onStop: () => setFilm(false), onBeat: (ms) => { tempo.current = ms; }, onCaption: setCaption });
+    filmRef.current = film;
+    if (import.meta.env.DEV) Object.assign(window, { __pyraFilm: film });
+    // a panel or a button that names a place takes the camera
+    const off = followPlace(film, () => { if (!under.current) setFilm(false); });
+    return () => { off(); film.dispose(); filmRef.current = null; };
+  }, [map, setFilm, setCaption, tempo]);
+  useEffect(() => { filmRef.current?.set(simMode && live.frame && live.engine ? { frame: live.frame, engine: live.engine, truth: live.showTruth, over: live.tick >= live.maxTick, startUtc: live.config.start_utc } : null); }, [map, simMode, live.frame, live.engine, live.showTruth, live.tick, live.maxTick, live.config.start_utc]);
+  const filming = simMode && !covered && live.film && !!live.engine && !live.pickingFire && !live.pickingIgnition;
+  useEffect(() => { filmRef.current?.film(filming); }, [map, filming]);
 
   // ---------- vector overlays ----------
   const plan = plans.find((p) => p.id === planId)!;
@@ -530,6 +552,12 @@ export default function MapCanvas({ onHover, covered, labels }: { onHover: (cell
           className: `mk-up ${!u.failed && (u.phase === 'standby' || u.phase === 'unavailable') ? 'mk-hide-label' : ''}`,
         });
       }
+      // Where the aircraft take their water from: real places, far outside the study area.
+      for (const kind of new Set<AircraftKind>((f?.aircraft ?? []).map((a) => a.kind))) list.push({
+        id: `slake-${kind}`, lngLat: cellCenter(...lakeCell(kind)),
+        html: `${iconPin('water', C.blue, { small: true })}<span class="mk-label">${PARAMS.air[kind].reservoir.name}</span>`,
+        className: 'mk-up mk-up-small',
+      });
       // Separate reported fires the planner works on (only worth labelling once there are two).
       for (const fr of (f?.fronts.length ?? 0) > 1 ? f!.fronts : []) {
         list.push({

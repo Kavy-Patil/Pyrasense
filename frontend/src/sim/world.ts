@@ -3,7 +3,7 @@ import type { Asset, CellRisk, Device, EvidenceItem, TerrainCell, Unit, WeatherH
 import { PARAMS, type SpeciesParams } from './params';
 import type { Fire } from './fire';
 import type {
-  ContainmentStatus,
+  AircraftKind, AirPhase, ContainmentStatus, WaterDrop,
   Capture, CaptureLabelKind, DisruptionRecord, DisruptionSpec, DispatchRecord, EventTone, FireAlert, HerdDef, HerdState, Ignition,
   Incident, MonitoringRequest, Policy, ReplanRecord, SatDetection, SimConfig, SimEvent, TickWeather, UnitPhase, WindShiftSpec,
 } from './types';
@@ -64,6 +64,26 @@ export interface UnitRT {
   front: string | null;
   /** Minutes spent travelling or building after the first disruption (for the busy metric). */
   activeAfterMin: number;
+}
+
+export interface AircraftRT {
+  id: string;
+  name: string;
+  kind: AircraftKind;
+  phase: AirPhase;
+  /** the minute something happens to it next: take-off, over the fire, back in the air ... null: nothing planned */
+  next: number | null;
+  /** where it is when, in cells: its position is read off between these points */
+  way: { t: number; at: [number, number] }[];
+  /** the cell it flies to with its load; null while it does not carry one there */
+  goal: [number, number] | null;
+  /** take-off of the current sortie, for the fuel */
+  since: number;
+  /** nothing to attack since then */
+  idle: number | null;
+  held: 'dark' | 'wind' | null;
+  drops: number;
+  litres: number;
 }
 
 export interface AnomalyRT {
@@ -153,6 +173,11 @@ export interface World {
   firstDisruptionMin: number | null;
   areaAtDisruption: number | null;
   assetsAtDisruption: number;
+  // ---- aircraft ----
+  aircraft: AircraftRT[];
+  drops: WaterDrop[];
+  /** known fires the aircraft have been called to so far */
+  airCalls: number;
 }
 
 export const tMinOf = (w: World) => w.tick * 10;

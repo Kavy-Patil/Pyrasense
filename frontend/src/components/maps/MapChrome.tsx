@@ -12,6 +12,7 @@ import { C, ELEVATION_STOPS, elevationRange, LANDCOVER_COLOR, LANDCOVER_LABEL, R
 import { Switch, ConfidenceChip, RiskChip, ProvenanceBadge } from '../ui';
 import type { LandCover, RiskClass } from '../../types';
 import { SimLegend } from '../../modes/Simulation';
+import { useSim } from '../../sim/SimProvider';
 import { sourceInfo } from '../../services/source';
 import { LANDSCAPE_SOURCES } from '../../three/hud';
 import { mapped } from '../../three/open';
@@ -204,10 +205,12 @@ export function useMapCamera() {
 /** Round glass buttons at the bottom right of the 2D map: tilt and zoom. Compass, overview and the rest are in MapTools. */
 export function EarthControls() {
   const { mapRef } = useStore();
+  const { setFilm } = useSim();
   const cam = useMapCamera();
   const tilted = cam.pitch > 5;
   return (
-    <div className="flex flex-col items-center gap-2.5">
+    // whoever turns or zooms the map takes it from the film camera
+    <div className="flex flex-col items-center gap-2.5" onClickCapture={() => setFilm(false)}>
       <button className="earth-btn" aria-pressed={tilted} title={tilted ? 'Look straight down' : 'Tilt the map'} aria-label="Tilt the map"
         onClick={() => mapRef.current?.easeTo({ pitch: tilted ? 0 : 55, bearing: tilted ? cam.bearing : (cam.bearing || -18), duration: 700 }, BY_HAND)}>
         <Rotate3d size={17} />

@@ -10,11 +10,15 @@ export interface View {
   yaw: number;
   /** downward tilt, radians */
   pitch: number;
+  /** height above the sea of the point it looks at; without it the ground there */
+  y?: number;
 }
 /** What is followed: middle of the body (y above the sea) and its size in metres. */
 export interface Subject { x: number; y: number; z: number; size: number }
 
 const LOW = -0.25, HIGH = 1.55;
+/** Metres above the ground at which the film camera is over nearly every tree (99 of 100 are lower than 34 m, the tallest has 41). */
+const TREES = 38;
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
 const wrap = (a: number) => a - Math.PI * 2 * Math.round(a / (Math.PI * 2));
 
@@ -23,6 +27,8 @@ export class Orbit {
   want: View;
   /** the animal that is followed, if any */
   subject: (() => Subject | null) | null = null;
+  /** The view that somebody else wants at every moment (the film camera, three/film.ts). A flight ends in it, then the camera follows it. Whoever takes hold of the camera ends that. */
+  guide: (() => View) | null = null;
   readonly eye = new THREE.Vector3();
   /** the point looked at */
   readonly focus = new THREE.Vector3();
@@ -42,8 +48,12 @@ export class Orbit {
   bounds: [number, number, number, number] = [-45200, -29900, 45200, 29900];
   private el: HTMLElement;
   private ground: (x: number, z: number) => number;
-  private flight: { t: number; time: number; from: View; to: View; path: (k: number) => [number, number] } | null = null;
+  /** w1: distance the way was worked out for; v: how the camera was moving when it left, per second; soft: the film's gentler start and stop */
+  private flight: { t: number; time: number; from: View; to: View; path: (k: number) => [number, number]; w1: number; v: Required<View>; soft: boolean } | null = null;
+  private speed: Required<View> = { x: 0, z: 0, y: 0, dist: 0, yaw: 0, pitch: 0 };
   private y = NaN; private raise = 0; private last: Subject | null = null;
+  /** Share of the usual distance to the ground that is kept: none right after the film camera, so that nothing moves by itself; it comes back as the view is moved. */
+  private firm = 1;
   private fingers = new Map<number, { x: number; y: number }>();
   private moved = 0; private turning = false;
   private keys = new Set<string>();
@@ -63,10 +73,31 @@ export class Orbit {
   }
   dispose() { for (const f of this.off) f(); }
 
-  private grab() { this.land(); this.onGrab(); }
-  /** Ends a flight where it is. */
-  private land() { if (this.flight) { this.flight = null; this.want = { ...this.now }; } }
+  private grab() { this.land(); this.guide = null; this.onGrab(); }
+  /**
+   * Ends a flight where it is. The film camera may be looking at something in the air. Then the eye stays where it is and looks the
+   * same way, at the ground in the middle of its picture: that is what a hand can take hold of.
+   */
+  private land() {
+    if (!this.flight && !this.guide) return;
+    const n = this.now, e = this.eye;
+    this.flight = null;
+    if (n.y !== undefined) {
+      const c = Math.cos(this.pitch), dx = Math.sin(this.yaw) * c, dy = Math.sin(this.pitch), dz = -Math.cos(this.yaw) * c, far = Math.max(2500, n.dist * 1.6);
+      let t = 10;
+      while (t < far && this.ground(e.x + dx * t, e.z + dz * t) < e.y + dy * t) t *= 1.02;
+      n.x = e.x + dx * t; n.z = e.z + dz * t; n.dist = t; n.y = undefined;
+      const y = this.above(n);
+      n.dist = Math.hypot(n.x - e.x, y - e.y, n.z - e.z); n.yaw += wrap(this.yaw - n.yaw); n.pitch = Math.asin((e.y - y) / n.dist);
+      this.y = y; this.raise = 0; this.firm = 0;
+    }
+    this.want = { ...n };
+  }
+  /** Height of the point looked at when it is on the ground. */
+  private above(v: View) { return this.ground(v.x, v.z) + Math.min(1.5, v.dist * 0.12); }
   get flying() { return !!this.flight; }
+  /** Ends a guided view where it is. */
+  release() { this.land(); this.guide = null; }
 
   private down(e: PointerEvent) {
     this.el.setPointerCapture(e.pointerId);
@@ -130,7 +161,7 @@ export class Orbit {
 
   /** Flies to another view: out, across and in again, as one smooth movement. */
   fly(to: Partial<View>, seconds?: number) {
-    const a = this.now, s = this.subject?.() ?? null, b: View = { ...this.want, ...to };
+    const a = this.now, s = this.subject?.() ?? null, b: View = { ...this.want, y: undefined, ...to };
     if (s) { b.x = s.x; b.z = s.z; }
     b.x = clamp(b.x, this.bounds[0], this.bounds[2]); b.z = clamp(b.z, this.bounds[1], this.bounds[3]); b.dist = clamp(b.dist, 2, this.far); b.pitch = clamp(b.pitch, LOW, HIGH); b.yaw = a.yaw + wrap(b.yaw - a.yaw);
     if (this.still) { this.want = { ...b }; this.now = { ...b }; this.flight = null; this.y = NaN; this.raise = 0; return; }
@@ -143,25 +174,35 @@ export class Orbit {
       const c0 = Math.cosh(r0), s0 = Math.sinh(r0);
       path = (k) => { const q = r * k * S + r0; return [(w0 / (r2 * D)) * (c0 * Math.tanh(q) - s0), (w0 * c0) / Math.cosh(q)]; };
     }
-    this.flight = { t: 0, time: seconds ?? clamp(0.55 * S + 0.35 * Math.abs(wrap(b.yaw - a.yaw)), 0.7, 4.6), from: { ...a }, to: b, path };
+    if (Number.isNaN(this.y)) this.y = this.ground(a.x, a.z); // nothing has been drawn yet
+    const film = !!this.guide, none = { x: 0, z: 0, y: 0, dist: 0, yaw: 0, pitch: 0 };
+    this.flight = { t: 0, time: seconds ?? clamp(0.55 * S + 0.35 * Math.abs(wrap(b.yaw - a.yaw)), 0.7, 4.6), from: { ...a, y: film ? this.y : undefined }, to: b, path, w1, v: film ? { ...this.speed } : none, soft: film };
   }
 
   update(dt: number) {
-    const s = this.subject?.() ?? null, n = this.now, w = this.want, k = 1 - Math.exp(-dt * 11);
+    const s = this.subject?.() ?? null, G = this.guide?.() ?? null, n = this.now, w = this.want, k = 1 - Math.exp(-dt * 11), was = { ...n, y: this.y };
     if (s && this.last && !this.flight) { n.x += s.x - this.last.x; n.z += s.z - this.last.z; }
     this.last = s ? { ...s } : null;
     const F = this.flight;
     let quick = false;
     if (F) {
       F.t = Math.min(1, F.t + dt / F.time);
-      const e = F.t < 0.5 ? 4 * F.t ** 3 : 1 - (-2 * F.t + 2) ** 3 / 2, [u, d] = F.path(e);
+      const e = F.soft ? F.t * F.t * (3 - 2 * F.t) : F.t < 0.5 ? 4 * F.t ** 3 : 1 - (-2 * F.t + 2) ** 3 / 2, [u, d] = F.path(e);
       if (s) { F.to.x = s.x; F.to.z = s.z; }
-      n.x = F.from.x + (F.to.x - F.from.x) * u; n.z = F.from.z + (F.to.z - F.from.z) * u; n.dist = d;
-      n.yaw = F.from.yaw + (F.to.yaw - F.from.yaw) * e;
+      if (G) F.to = { ...G, yaw: F.to.yaw + wrap(G.yaw - F.to.yaw) };
+      // the movement it had before runs out, so that nothing jerks
+      const T = F.t * F.time * (1 - e), x = F.from.x + F.v.x * T, z = F.from.z + F.v.z * T, yaw = F.from.yaw + F.v.yaw * T;
+      n.x = x + (F.to.x - x) * u; n.z = z + (F.to.z - z) * u; n.dist = d * (F.to.dist / F.w1) ** e;
+      n.yaw = yaw + (F.to.yaw - yaw) * e;
+      if (F.from.y !== undefined) { const y = F.from.y + F.v.y * T; n.y = y + ((F.to.y ?? this.ground(F.to.x, F.to.z)) - y) * u; }
       // seen from high up the land is looked at from above
       const top = clamp(Math.log(d / Math.max(F.from.dist, F.to.dist)) * 0.4, 0, 0.5);
       n.pitch = Math.max(F.from.pitch + (F.to.pitch - F.from.pitch) * e, top);
       if (F.t >= 1) { this.now = { ...F.to }; this.flight = null; }
+      this.want = { ...this.now };
+      quick = true;
+    } else if (G) {
+      this.now = { ...G, yaw: n.yaw + wrap(G.yaw - n.yaw) };
       this.want = { ...this.now };
       quick = true;
     } else {
@@ -170,7 +211,7 @@ export class Orbit {
       n.x += (w.x - n.x) * k; n.z += (w.z - n.z) * k; n.yaw += (w.yaw - n.yaw) * k; n.pitch += (w.pitch - n.pitch) * k;
       n.dist *= Math.exp(Math.log(w.dist / n.dist) * k);
     }
-    const v = this.now, g = s ? s.y : this.ground(v.x, v.z) + Math.min(1.5, v.dist * 0.12);
+    const v = this.now, g = s ? s.y : v.y ?? this.above(v);
     this.y = Number.isNaN(this.y) || quick ? g : this.y + (g - this.y) * k;
     const cp = Math.cos(v.pitch), sp = Math.sin(v.pitch), fx = Math.sin(v.yaw) * cp, fz = -Math.cos(v.yaw) * cp, e = this.eye;
     this.focus.set(v.x, this.y, v.z);
@@ -178,7 +219,9 @@ export class Orbit {
     const x = clamp(e.x, -46000, 46000), z = clamp(e.z, -30600, 30600);
     e.x = x; e.z = z;
     // over the ground, and over anything between the eye and what it looks at
-    const c = clamp(v.dist * 0.05, 0.7, 60), floor = this.ground(e.x, e.z) + c;
+    // (the film camera stays above the trees)
+    if (this.firm < 1) this.firm = G ? 1 : Math.min(1, this.firm + 2 * (Math.hypot(v.x - was.x, v.z - was.z) / v.dist + Math.abs(v.yaw - was.yaw) + Math.abs(v.pitch - was.pitch) + Math.abs(Math.log(v.dist / was.dist))));
+    const c = Math.max(clamp(v.dist * 0.05 * this.firm, 0.7, 60), G ? Math.min(TREES, v.dist * 0.42) : 0), floor = this.ground(e.x, e.z) + c;
     let need = floor;
     for (let i = 1; i < 9; i++) { const q = i / 9, h = this.ground(v.x + (e.x - v.x) * q, v.z + (e.z - v.z) * q) + c * 0.35 * q; need = Math.max(need, this.y + (h - this.y) / q); }
     need = Math.max(0, Math.min(need, floor + v.dist * 0.6) - e.y);
@@ -188,6 +231,7 @@ export class Orbit {
     this.d.subVectors(this.focus, e);
     this.yaw = Math.hypot(this.d.x, this.d.z) > v.dist * 0.01 ? Math.atan2(this.d.x, -this.d.z) : v.yaw;
     this.pitch = Math.atan2(this.d.y, Math.hypot(this.d.x, this.d.z));
+    if (dt > 1e-4) { const q = 1 - Math.exp(-dt * 9), m = this.speed, y = this.y; for (const o of ['x', 'z', 'dist', 'yaw', 'pitch'] as const) m[o] += ((v[o] - was[o]) / dt - m[o]) * q; m.y += ((Number.isNaN(was.y) ? 0 : (y - was.y) / dt) - m.y) * q; }
   }
   private drive(dt: number) {
     const K = this.keys;

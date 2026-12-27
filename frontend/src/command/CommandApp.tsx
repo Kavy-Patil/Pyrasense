@@ -17,7 +17,7 @@ import { ResourcesPanel } from '../modes/Resources';
 import { ScenarioPanel, ScenarioPlayback } from '../modes/ScenarioLab';
 import { DataHealthPage } from '../modes/DataHealth';
 import { SimEventLog, SimFireChart, SimPlayback, SimStatusStrip, SimulationPanel } from '../modes/Simulation';
-import { SimProvider } from '../sim/SimProvider';
+import { SimProvider, useSim } from '../sim/SimProvider';
 import { ErrorState, Radar, Skeleton } from '../components/ui';
 import { APP_NAME, APP_TAGLINE } from '../config';
 
@@ -82,6 +82,9 @@ function Workspace() {
   const [hover, setHover] = useState<[number, number] | null>(null);
   // On a phone the map comes first; the panel opens from its button.
   const [panelOpen, setPanelOpen] = useState(() => window.innerWidth >= 768);
+  // A run is there to be watched: where the panel would cover most of the map it folds away as the run starts. Its button brings it back.
+  const { engine } = useSim();
+  useEffect(() => { if (engine && window.innerWidth < 1100) setPanelOpen(false); }, [engine]);
   const [view3d, setView] = useState(firstView);
   const setView3d = (v: boolean) => { setView(v); try { localStorage.setItem(VIEW, v ? '3d' : '2d'); } catch { /* private window */ } };
   // names beside the markers, in both views

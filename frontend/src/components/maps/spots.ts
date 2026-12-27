@@ -1,4 +1,5 @@
 // Places the Fire button of the maps goes to. Pure functions; placetest.ts checks them.
+import type { AircraftView } from '../../sim/types';
 import type { FireObservation, WildlifeAnomaly } from '../../types';
 
 export interface Spot { row: number; col: number; text: string; /** cells across */ reach: number }
@@ -26,6 +27,19 @@ export function burningSpots(reached: (k: number) => boolean, burns: (k: number)
     if (n) out.push({ row: (r0 + r1) / 2, col: (c0 + c1) / 2, reach: Math.max(r1 - r0, c1 - c0) + 1, text: n === 1 ? 'Fire, 1 cell burning' : `Fire, ${n} cells burning`, n });
   }
   return out.sort((a, b) => b.n - a.n).map(({ row, col, reach, text }) => ({ row, col, reach, text }));
+}
+
+/**
+ * Places the Aircraft button goes to, those at work first: the cell an aircraft brings its water to, or the reservoir it waits at.
+ * Aircraft at their base are left out: it lies beyond the map. doing: its state in words.
+ */
+export function airSpots(list: readonly AircraftView[], doing: (a: AircraftView) => string): (Spot & { id: string })[] {
+  return list.flatMap((a) => {
+    const text = `${a.name}, ${doing(a).toLowerCase()}, ${a.drops === 1 ? '1 load' : `${a.drops} loads`} so far`;
+    if (a.target) return [{ id: a.id, row: a.target[0], col: a.target[1], reach: 7, text, first: 0 }];
+    if (a.phase === 'watching') return [{ id: a.id, row: a.row, col: a.col, reach: 9, text, first: 0 }];
+    return a.phase === 'waiting' || a.phase === 'refuel' ? [{ id: a.id, row: a.row, col: a.col, reach: 16, text, first: 1 }] : [];
+  }).sort((a, b) => a.first - b.first).map(({ id, row, col, reach, text }) => ({ id, row, col, reach, text }));
 }
 
 /** Where a fire is possible on pages without a running fire: events an operator should look at first, then satellite detections by confidence. */

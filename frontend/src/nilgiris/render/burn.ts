@@ -15,6 +15,7 @@ export interface Strip { ax: number; az: number; bx: number; bz: number; wide: n
 export const BURN = /* glsl */ `
 uniform sampler2DArray uBurn;
 uniform vec4 uBurnBox;    // west, north, 1/width, 1/depth
+uniform float uSoaked;    // 1: the data layer holds ground that water has put out, not a colour
 const vec4 WHOLE = vec4(-90.0, -1.0, 90.0, 0.0);
 // x: metres behind the front (below 0: ahead of it), y: share of the fuel gone (1: burnt out),
 // z: metres from the edge of cleared ground (below 0: on it), w: flames
@@ -25,7 +26,7 @@ vec4 burnAt(vec2 p) {
 // colour of the data layer times its strength, and the strength
 vec4 dataAt(vec2 p) {
   vec2 q = (p - uBurnBox.xy) * uBurnBox.zw, e = abs(q - 0.5);
-  return max(e.x, e.y) < 0.5 ? textureLod(uBurn, vec3(q, 1.0), 0.0) : vec4(0.0);
+  return max(e.x, e.y) < 0.5 && uSoaked < 0.5 ? textureLod(uBurn, vec3(q, 1.0), 0.0) : vec4(0.0);
 }
 // how much light the flames nearby throw on a place
 float fireLight(vec2 p) {
@@ -129,6 +130,7 @@ export class Burn {
   private paint: Painter;
   /** light the flames throw on their surroundings */
   readonly light = new THREE.Vector3(2.6, 0.86, 0.2);
+  private soaked = { value: 0 };
   private drawn = NaN; private dirty = true; private dataDirty = true;
   private strips: Strip[] = [];
 
@@ -144,6 +146,7 @@ export class Burn {
     this.paint = new Painter(DATA_FRAG, { uData: { value: this.data }, uGrid: grid });
     frame.u.uBurn = { value: this.target.texture };
     frame.u.uFireLight = { value: this.light };
+    frame.u.uSoaked = this.soaked;
     frame.u.uBurnBox = { value: new THREE.Vector4(study.x, study.z, 1 / (cols * cell), 1 / (rows * cell)) };
     this.pack();
   }
@@ -159,15 +162,17 @@ export class Burn {
     if (!arrival) { if (!this.known.some((v) => v)) return; this.known.fill(0); this.time.fill(1e6); } else {
       const g = fillGaps(arrival, rows, cols);
       let same = true;
-      for (let k = 0; k < g.time.length && same; k++) same = g.time[k] === this.time[k] && g.known[k] === this.known[k];
+      // (water from the air changes only how long a cell burns)
+      for (let k = 0; k < g.time.length && same; k++) same = g.time[k] === this.time[k] && g.known[k] === this.known[k] && Math.fround(stay[k]) === this.stay[k];
       if (same) return;
       this.time = g.time; this.known = g.known;
     }
     for (let k = 0; k < this.stay.length; k++) this.stay[k] = stay[k];
     this.pack();
   }
-  /** Red, green, blue (light values) and strength for every cell, or null for none. */
-  setData(rgba: Float32Array | null) {
+  /** Red, green, blue (light values) and strength for every cell, or null for none. soaked: the strength is water on burnt ground instead. */
+  setData(rgba: Float32Array | null, soaked = false) {
+    this.soaked.value = soaked ? 1 : 0;
     const d = this.data.image.data as Float32Array;
     if (rgba) d.set(rgba); else d.fill(0);
     this.data.needsUpdate = true; this.dataDirty = true;

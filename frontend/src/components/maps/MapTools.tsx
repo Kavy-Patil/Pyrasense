@@ -1,18 +1,20 @@
 // The same controls over every map of the command centre, in 2D and in 3D: Overview, Top, Fire, Animals and Labels, with the
-// clock, the compass and the wind below them.
+// clock, the compass and the wind below them. A run with aircraft has a button for them, too.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Flame, Home, PawPrint, Tag, View } from 'lucide-react';
+import { Clapperboard, Flame, Helicopter, Home, PawPrint, Tag, View } from 'lucide-react';
 import { lookAt } from '../../command/goTo';
 import { GRID, NOW_INDEX } from '../../config';
+import { airDoing } from '../../modes/Simulation';
 import { FIRE_BURNING } from '../../sim/fire';
 import { useSim } from '../../sim/SimProvider';
 import { useStore } from '../../state/store';
 import { C } from '../../theme';
-import { ClockCompass, HUD_BTN, useCompact, WindChip } from '../../three/hud';
+import { ClockCompass, FilmCaption, HUD_BTN, useCompact, WindChip } from '../../three/hud';
 import { FRONT_MIN } from '../../three/built';
 import { istClock } from '../../utils/format';
+import { aircraftOn } from './airLayer';
 import { useMapCamera } from './MapChrome';
-import { burningSpots, possibleFires, type Spot } from './spots';
+import { airSpots, burningSpots, possibleFires, type Spot } from './spots';
 
 interface ToolsProps {
   compact: boolean;
@@ -20,16 +22,24 @@ interface ToolsProps {
   onOverview: () => void; onTop: () => void; onFire: () => void; onAnimals: () => void;
   /** what the Fire button flies to on this page */
   fire?: string;
+  /** left out when there are no aircraft */
+  onAir?: () => void;
+  /** the film camera of a run: whether it is at work, and its switch; left out where there is no run */
+  film?: boolean; onFilm?: () => void;
 }
+/** What the Aircraft button says when there is none to fly to. */
+export const NO_AIRCRAFT = { idle: 'All aircraft are at their base', before: 'Run the simulation to see the aircraft' };
 
 /** The row of buttons. compact: icons only. */
-export function MapTools({ compact, labels, onLabels, onOverview, onTop, onFire, onAnimals, fire = 'Fly to the fire' }: ToolsProps) {
+export function MapTools({ compact, labels, onLabels, onOverview, onTop, onFire, onAnimals, onAir, film, onFilm, fire = 'Fly to the fire' }: ToolsProps) {
   return (
     <div className={`absolute top-3 ${compact ? 'left-3' : ''} right-3 z-10 flex gap-1.5 flex-wrap justify-end !pointer-events-none [&>*]:pointer-events-auto`} role="toolbar" aria-label="Map controls">
+      {onFilm && <button className={film ? 'btn btn-primary !min-h-8 !px-2.5 text-[12px]' : HUD_BTN} data-solid aria-pressed={!!film} title={film ? 'The camera follows the fire, the crews and the aircraft by itself. Touch the map to take over' : 'Film camera: follows the fire, the crews and the aircraft by itself'} aria-label="Film camera" onClick={onFilm}><Clapperboard size={14} />{!compact && ' Film'}</button>}
       <button className={HUD_BTN} data-solid title="Overview: the whole study area" aria-label="Overview" onClick={onOverview}><Home size={14} />{!compact && ' Overview'}</button>
       <button className={HUD_BTN} data-solid title="Look straight down, north up" aria-label="Top view" onClick={onTop}><View size={14} />{!compact && ' Top'}</button>
       <button className={HUD_BTN} data-solid title={fire} aria-label={fire} onClick={onFire}><Flame size={14} style={{ color: C.orange }} />{!compact && ' Fire'}</button>
       <button className={HUD_BTN} data-solid title="Fly to the next group of animals" aria-label="Fly to the next group of animals" onClick={onAnimals}><PawPrint size={14} style={{ color: C.amber }} />{!compact && ' Animals'}</button>
+      {onAir && <button className={HUD_BTN} data-solid title="Fly to the next aircraft" aria-label="Fly to the next aircraft" onClick={onAir}><Helicopter size={14} style={{ color: C.blue }} />{!compact && ' Aircraft'}</button>}
       <button className={HUD_BTN} data-solid aria-pressed={labels} title="Show or hide labels" aria-label="Labels" onClick={() => onLabels(!labels)}><Tag size={14} />{!compact && (labels ? ' Labels on' : ' Labels off')}</button>
     </div>
   );
@@ -68,7 +78,7 @@ export function Map2DTools({ labels, onLabels }: { labels: boolean; onLabels: (v
   const ref = useRef<HTMLDivElement>(null), compass = useRef<HTMLDivElement>(null), arrow = useRef<HTMLSpanElement>(null);
   const compact = useCompact(ref);
   const [note, say] = useNote();
-  const at = useRef({ fire: -1, herd: -1 });
+  const at = useRef({ fire: -1, herd: -1, air: -1 });
   const simMode = mode === 'simulation', { frame, engine } = live;
   const weather = data.weather[Math.min(hour, data.weather.length - 1)] ?? data.weather[NOW_INDEX];
   const wind = simMode ? frame?.weather ?? null : mode === 'scenario' ? sim.params : weather;
@@ -79,7 +89,7 @@ export function Map2DTools({ labels, onLabels }: { labels: boolean; onLabels: (v
     if (arrow.current && wind) arrow.current.style.transform = `rotate(${wind.wind_from_deg + 180 - cam.bearing}deg)`;
   }, [cam.bearing, wind]);
 
-  const next = (list: Spot[], which: 'fire' | 'herd') => { const s = list[++at.current[which] % list.length]; lookAt({ ...s, reach: Math.max(4, s.reach) }); say(s.text); };
+  const next = (list: Spot[], which: 'fire' | 'herd' | 'air') => { const s = list[++at.current[which] % list.length]; lookAt({ ...s, reach: Math.max(4, s.reach) }); say(s.text); };
   const fire = () => {
     if (!simMode) { if (page.spots.length) next(page.spots, 'fire'); else say(mode === 'scenario' ? 'No fire at this minute' : 'No possible fire on the map'); return; }
     const st = engine && frame ? engine.fireStateAt(frame.t_min) : null, list = st ? burningSpots((k) => st[k] > 0, (k) => st[k] === FIRE_BURNING, GRID.rows, GRID.cols) : [];
@@ -97,14 +107,20 @@ export function Map2DTools({ labels, onLabels }: { labels: boolean; onLabels: (v
     if (list.length) next(list, 'herd'); else say('No animals detected');
   };
 
+  const air = () => { const list = airSpots(frame?.aircraft ?? [], airDoing); if (!list.length) { say(frame ? NO_AIRCRAFT.idle : NO_AIRCRAFT.before); return; } next(list, 'air'); aircraftOn(mapRef.current)?.bring(list[at.current.air % list.length].id); };
+
+  const filming = simMode && live.film && !!engine && !live.pickingFire && !live.pickingIgnition;
+
   return (
     <div ref={ref} className="absolute inset-0 z-10 pointer-events-none [&>*]:pointer-events-auto [container-type:size]">
-      <MapTools compact={compact} labels={labels} onLabels={onLabels} fire={simMode ? 'Fly to the fire' : page.hint} onFire={fire} onAnimals={animals}
+      <MapTools compact={compact} labels={labels} onLabels={onLabels} film={filming} onFilm={simMode && engine ? () => live.setFilm(!filming, true) : undefined} fire={simMode ? 'Fly to the fire' : page.hint} onFire={fire} onAnimals={animals}
+        onAir={simMode && (frame ? frame.aircraft.length : live.config.policy.air) ? air : undefined}
         onOverview={() => lookAt(null)}
-        onTop={() => mapRef.current?.easeTo({ bearing: 0, pitch: 0, duration: 600 })} />
+        onTop={() => { live.setFilm(false); mapRef.current?.easeTo({ bearing: 0, pitch: 0, duration: 600 }); }} />
       <ClockCompass ref={compass} clock={clock} className="top-14" day />
       {wind && <WindChip ref={arrow} speed={wind.wind_speed_m_s} fromDeg={wind.wind_from_deg} className="top-[100px]" note={mode === 'scenario' ? 'scenario' : undefined} />}
       <MapNote text={note} />
+      {filming && live.caption && <FilmCaption text={live.caption} />}
     </div>
   );
 }

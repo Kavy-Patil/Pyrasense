@@ -172,6 +172,9 @@ export class Blaze {
   private clock = 0; private nextStack = 0;
   private due = 0; private turn = 0; private pace = 1; private fresh = true;
   private order: Uint32Array; private depth: Float32Array;
+  /** Something in the air that is to be seen (the film camera follows an aircraft): the smoke between it and the eye gets thinner. */
+  through: { x: number; y: number; z: number } | null = null;
+  private seeing = new THREE.Vector3(); private sight = new THREE.Vector3(); private clearing = 0;
   /** smoke is drawn */
   smoky = true;
 
@@ -333,6 +336,16 @@ export class Blaze {
     if (this.fresh && goal > 0) for (let i = 0; i < 70; i++) walk(long / 60);
     else if (!still) { let t = dt * this.pace; while (t > 0) { const s = Math.min(t, 2.5); walk(s); t -= s; } }
     const f = new THREE.Vector3(), O = this.order;
+    // it clears and closes within a second
+    if (this.through) this.seeing.set(this.through.x, this.through.y, this.through.z);
+    this.clearing += ((this.through ? 1 : 0) - this.clearing) * (1 - Math.exp(-dt * 3));
+    const T = this.sight.copy(this.seeing).sub(e), TT = Math.max(1, T.lengthSq()), clear = this.clearing > 0.01 ? this.clearing : 0;
+    /** What is left of a puff: little if it covers the line of sight in front of that thing. */
+    const veil = (x: number, y: number, z: number, r: number) => {
+      if (!clear) return 1;
+      const k = (x * T.x + y * T.y + z * T.z) / TT, c = Math.min(1, Math.max(0, k)), off = Math.hypot(x - T.x * c, y - T.y * c, z - T.z * c);
+      return 1 - 0.8 * clear * (1 - THREE.MathUtils.smoothstep(off, r * 0.7, r * 1.3 + 10)) * (1 - THREE.MathUtils.smoothstep(k, 1, 1.25));
+    };
     // far puffs first
     let n = 0;
     for (let i = 0; i < this.n; i++) {
@@ -348,7 +361,7 @@ export class Blaze {
       const i = O[q], o = q * 4, r = this.wide(i), a = this.age[i], s = this.seed[i];
       A[o] = this.x[i] - e.x; A[o + 1] = this.y[i] - e.y; A[o + 2] = this.z[i] - e.z; A[o + 3] = r;
       B[o] = s * 6.283 + (s - 0.5) * this.gone[i] * 0.0012; B[o + 1] = Math.floor(s * 5.999) + this.thin[i] * 6;
-      B[o + 2] = this.thick[i] * Math.min(1, this.gone[i] / 34) * (1 - a) ** 1.2 * (11 / r) ** (this.thin[i] ? 0.2 : 0.42);
+      B[o + 2] = veil(A[o], A[o + 1], A[o + 2], r) * this.thick[i] * Math.min(1, this.gone[i] / 34) * (1 - a) ** 1.2 * (11 / r) ** (this.thin[i] ? 0.2 : 0.42);
       B[o + 3] = Math.exp(-(this.y[i] - this.floor[i]) / 32) * Math.exp(-a * 14);
       C[o] = a; C[o + 1] = s; C[o + 2] = this.y[i] - this.floor[i]; C[o + 3] = Math.exp(-a * 7) * 0.9;
     }

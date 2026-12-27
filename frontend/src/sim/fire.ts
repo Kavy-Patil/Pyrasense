@@ -50,6 +50,14 @@ export class Fire {
   spreadWx: Int32Array;
   /** and every earlier reweather: [minute, wxTable index of its new weather]. */
   shifts: [number, number][];
+  // Water from the air (sim/air.ts):
+  /** the minute water put a cell out (Infinity: never). The fire no longer spreads from it. */
+  outAt: Float64Array;
+  /** litres of water that have reached the flames of each cell so far. */
+  water: Float64Array;
+  private stays: Float64Array | null = null;
+  /** every fire that was started: cell and minute. Within a step one may start after water has landed. */
+  private sparks: [number, number][] = [];
   readonly terrain: TerrainCell[];
   readonly burnMin: Float64Array;
 
@@ -66,6 +74,9 @@ export class Fire {
       this.wxTable = src.wxTable.slice();
       this.spreadWx = src.spreadWx.slice();
       this.shifts = src.shifts.map(([t, i]) => [t, i]);
+      this.outAt = src.outAt.slice();
+      this.water = src.water.slice();
+      this.sparks = src.sparks.slice();
     } else {
       this.arrival = new Float64Array(N).fill(Infinity);
       this.lineAt = new Float64Array(N).fill(Infinity);
@@ -77,6 +88,8 @@ export class Fire {
       this.wxTable = [];
       this.spreadWx = new Int32Array(N).fill(-1);
       this.shifts = [];
+      this.outAt = new Float64Array(N).fill(Infinity);
+      this.water = new Float64Array(N);
     }
   }
 
@@ -99,6 +112,7 @@ export class Fire {
     if (t < this.arrival[k]) {
       this.arrival[k] = t;
       this.heap.push(t, k);
+      this.sparks.push([k, t]);
     }
     return true;
   }
@@ -181,14 +195,14 @@ export class Fire {
    * spread yet (normally none). Returns cells re-timed.
    */
   reweather(T: number, before: FireWeather, after: FireWeather): number {
-    const { arrival, lineAt, terrain, blocked, spreadWx, wxTable, shifts } = this;
+    const { arrival, lineAt, terrain, blocked, spreadWx, wxTable, shifts, outAt } = this;
     let retimed = 0;
     for (let v = 0; v < N; v++) if (arrival[v] > T && arrival[v] < Infinity) { arrival[v] = Infinity; retimed++; }
     const heap = new MinHeap();
     const segT: number[] = [], segW: FireWeather[] = [];
     for (let u = 0; u < N; u++) {
       const tu = arrival[u];
-      if (tu > T || blocked[u]) continue;
+      if (tu > T || blocked[u] || outAt[u] <= T) continue;
       // The rate segments u's edges ran through: its own step's weather from tu, then each earlier shift's.
       segT.length = 0;
       segW.length = 0;
@@ -219,6 +233,44 @@ export class Fire {
   }
 
   /**
+   * Water from the air puts out burning cells at T. Their fronts die: a crossing that has started from them and is not
+   * finished yet never arrives. Ground already reached stays burnt. Every other crossing keeps the time it had: each pending
+   * arrival is worked out again exactly as `advance` and `reweather` did, so putting out no cell changes nothing.
+   */
+  putOut(cells: readonly number[], T: number) {
+    const { arrival, lineAt, terrain, blocked, spreadWx, wxTable, shifts, outAt } = this;
+    for (const k of cells) if (arrival[k] <= T && T < outAt[k]) outAt[k] = T;
+    this.stays = null;
+    const heap = new MinHeap();
+    for (let v = 0; v < N; v++) if (arrival[v] > T && arrival[v] < Infinity) arrival[v] = Infinity;
+    for (const [k, t] of this.sparks) if (t > T && t < arrival[k] && !blocked[k]) { arrival[k] = t; heap.push(t, k); }
+    for (let u = 0; u < N; u++) {
+      const tu = arrival[u];
+      if (tu > T || blocked[u] || outAt[u] <= T) continue;
+      if (spreadWx[u] < 0) { heap.push(tu, u); continue; } // reached this very minute: it has not spread yet
+      const ur = Math.floor(u / GRID.cols), uc = u % GRID.cols;
+      for (const [dr, dc] of STEPS) {
+        const vr = ur + dr, vc = uc + dc;
+        if (vr < 0 || vc < 0 || vr >= GRID.rows || vc >= GRID.cols) continue;
+        const v = vr * GRID.cols + vc;
+        if (blocked[v] || arrival[v] <= T) continue;
+        const held = tu >= lineAt[v];
+        let from = tu, covered = 0, m = crossMinutes(terrain, u, v, dr, dc, wxTable[spreadWx[u]], held);
+        if (m === Infinity) continue;
+        for (const [ts, i] of shifts) if (tu < ts && ts <= T) { covered += (ts - from) / m; from = ts; m = crossMinutes(terrain, u, v, dr, dc, wxTable[i], held); }
+        const nt = from + Math.max(0, 1 - covered) * m;
+        if (nt < arrival[v]) { arrival[v] = nt; heap.push(nt, v); }
+      }
+    }
+    this.heap = heap;
+  }
+
+  /** Minutes each cell burns, as the maps draw it: until its fuel is gone, or until water puts it out. */
+  stay(): Float64Array {
+    return (this.stays ??= this.burnMin.map((b, k) => (this.outAt[k] < Infinity ? Math.min(b, Math.max(1, this.outAt[k] - this.arrival[k])) : b)));
+  }
+
+  /**
    * The fire `horizon` minutes ahead with constant weather. `extra` = planned lines, `lineAt` = a replacement
    * line layout. Arrivals after the horizon come back as Infinity.
    */
@@ -236,7 +288,7 @@ export class Fire {
   /** State of cell k at time T (only valid for T up to the last advance). */
   stateAt(k: number, T: number): number {
     const a = this.arrival[k];
-    if (a <= T) return T < a + this.burnMin[k] ? FIRE_BURNING : FIRE_BURNED;
+    if (a <= T) return T < a + this.burnMin[k] && T < this.outAt[k] ? FIRE_BURNING : FIRE_BURNED;
     return this.lineAt[k] <= T ? FIRE_LINE : FIRE_UNBURNED;
   }
 }

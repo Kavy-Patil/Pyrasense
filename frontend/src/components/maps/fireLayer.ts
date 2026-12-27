@@ -9,6 +9,8 @@ import { cellCorner } from '../../utils/geo';
 export interface FirePicture {
   /** minute the fire reaches each cell (Infinity: never), and minutes each cell burns */
   arrival: ArrayLike<number>; stay: ArrayLike<number>;
+  /** minute at which water from the air put a cell out (Infinity: never) */
+  wet?: ArrayLike<number> | null;
   /** a second strategy to compare with: ground that only one of them burns is coloured */
   other?: ArrayLike<number> | null;
   minute: number;
@@ -39,21 +41,23 @@ float noise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
 float fbm(vec2 p) { float a = 0.5, s = 0.0; for (int i = 0; i < 5; i++) { s += a * noise(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p + 7.3; a *= 0.5; } return s; }
 
 // x: metres behind the front (below 0: ahead of it), y: share of the fuel gone, z: minute the front came, w: minutes it needs per metre;
-// reach: share of the cells round the place that the fire gets to at all
-vec4 fireAt(sampler2D cells, vec2 at, out float reach) {
+// reach: share of the cells round the place that the fire gets to at all; wet: share of them that water has put out by now, and when
+vec4 fireAt(sampler2D cells, vec2 at, out float reach, out vec2 wet) {
   vec2 g = at / uGrid.z - 0.5, c = floor(g), f = g - c, f2 = f * f, f3 = f2 * f;
   ivec2 k = ivec2(c), top = ivec2(uGrid.xy) - 1;
   vec2 W[4] = vec2[4](-0.5 * f + f2 - 0.5 * f3, 1.0 - 2.5 * f2 + 1.5 * f3, 0.5 * f + 2.0 * f2 - 1.5 * f3, 0.5 * (f3 - f2));
   vec2 D[4] = vec2[4](-0.5 + 2.0 * f - 1.5 * f2, -5.0 * f + 4.5 * f2, 0.5 + 4.0 * f - 4.5 * f2, 1.5 * f2 - f);
-  vec3 r = vec3(0.0); float lo = 1e9, hi = -1e9, stay = 0.0; reach = 0.0;
+  vec3 r = vec3(0.0); float lo = 1e9, hi = -1e9, stay = 0.0; reach = 0.0; wet = vec2(0.0);
   for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) {
     vec4 v = texelFetch(cells, clamp(k + ivec2(i - 1, j - 1), ivec2(0), top), 0);
     r += v.x * vec3(W[i].x * W[j].y, D[i].x * W[j].y, W[i].x * D[j].y);
     if (i > 0 && i < 3 && j > 0 && j < 3) {
       float b = (i == 1 ? 1.0 - f.x : f.x) * (j == 1 ? 1.0 - f.y : f.y) * v.y;
       lo = min(lo, v.x); hi = max(hi, v.x); reach += b; stay += b * v.z;
+      if (v.w <= uGrid.w) wet += b * vec2(1.0, v.w);
     }
   }
+  wet.y /= max(wet.x, 0.01);
   float came = clamp(r.x, lo, hi), age = uGrid.w - came, slope = max(length(r.yz) / uGrid.z, 0.045);
   // the fire stops half way to a cell it never enters
   return vec4(min(clamp(age / slope, -900.0, 900.0), (reach - 0.5) * uGrid.z), age / max(stay / max(reach, 0.01), 4.0), came, slope);
@@ -66,18 +70,26 @@ void main() {
   if (max(e.x, e.y) < 0.5) {
     // fronts are ragged, not ruled along the cells
     vec2 w = (vec2(noise(at / 130.0), noise(at / 130.0 + 19.7)) - 0.5) * 84.0 + (vec2(noise(at / 37.0 + 5.1), noise(at / 37.0 + 41.3)) - 0.5) * 30.0;
-    float reach, other;
-    vec4 f = fireAt(uCells, at + w, reach);
+    float reach, other; vec2 wet, none;
+    vec4 f = fireAt(uCells, at + w, reach, wet);
     float soft = max(px * 0.8, 2.5), burnt = smoothstep(-soft, soft, f.x);
     if (uLook.z > 0.5) {
-      float b = smoothstep(-soft, soft, fireAt(uOther, at + w, other).x), both = burnt * b;
+      float b = smoothstep(-soft, soft, fireAt(uOther, at + w, other, none).x), both = burnt * b;
       col = vec4(vec3(0.33, 0.17, 0.11) * both + vec3(0.36, 0.72, 0.42) * (burnt - both) + vec3(0.96, 0.33, 0.29) * (b - both), burnt + b - both) * 0.8;
     } else if (f.x > -400.0) {
       float n = fbm(at / 34.0), m = noise(at / 170.0), left = 1.0 - smoothstep(0.75, 1.1, f.y);
       // charcoal, with paler ash where the fuel has burnt out
       vec3 coal = mix(vec3(0.052, 0.045, 0.042), vec3(0.22, 0.195, 0.175), smoothstep(0.32, 0.72, 0.62 * n + 0.38 * m) * smoothstep(0.2, 1.6, f.y));
       float a = burnt * mix(0.76, 0.92, n);
+      // where water from the air has put it out: dark, wet earth with a blue rim, and steam for a while
+      float damp = smoothstep(0.3, 0.7, wet.x), rim = 1.0 - smoothstep(0.7, 1.7, abs(wet.x - 0.5) / max(fwidth(wet.x), 1e-4));
+      coal = mix(coal, mix(vec3(0.075, 0.125, 0.185), vec3(0.20, 0.33, 0.47), smoothstep(0.35, 0.75, 0.6 * n + 0.4 * noise(at / 21.0))), damp * 0.85);
       col = vec4(coal * a, a);
+      if (wet.x > 0.02) {
+        col = mix(col, vec4(0.404, 0.667, 0.929, 1.0), rim * burnt * 0.9);
+        float fume = damp * burnt * exp(-(uGrid.w - wet.y) / 14.0) * smoothstep(0.42, 0.78, fbm(at / 46.0 - uWind.xy * uWind.w * 0.09)) * 0.8;
+        col = col * (1.0 - fume) + vec4(vec3(0.93, 0.95, 0.97) * fume, fume);
+      }
       if (uLook.y > 0.0) {
         float t = f.z / uLook.y, d = abs(fract(t + 0.5) - 0.5) * uLook.y / f.w;
         float l = (1.0 - smoothstep(0.4 * px, 1.3 * px, d)) * burnt * step(0.5, t) * 0.6;
@@ -185,8 +197,8 @@ export class FireLayer implements CustomLayerInterface {
   cover(hidden: boolean) { this.hidden = hidden; if (!hidden) this.map?.triggerRepaint(); }
 
   private cells(gl: WebGL2RenderingContext, unit: number, arrival: ArrayLike<number>, keep: boolean) {
-    const g = fillGaps(arrival, rows, cols), d = new Float32Array(N * 4), stay = this.pic!.stay;
-    for (let k = 0; k < N; k++) { d[k * 4] = g.time[k]; d[k * 4 + 1] = g.known[k]; d[k * 4 + 2] = stay[k]; if (keep) this.stay[k] = stay[k]; }
+    const g = fillGaps(arrival, rows, cols), d = new Float32Array(N * 4), { stay, wet } = this.pic!;
+    for (let k = 0; k < N; k++) { d[k * 4] = g.time[k]; d[k * 4 + 1] = g.known[k]; d[k * 4 + 2] = stay[k]; d[k * 4 + 3] = keep && wet && wet[k] < Infinity ? wet[k] : 1e9; if (keep) this.stay[k] = stay[k]; }
     if (keep) { this.time = g.time; this.known = g.known; }
     gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, this.tex[unit]);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, cols, rows, 0, gl.RGBA, gl.FLOAT, d);

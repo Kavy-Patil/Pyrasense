@@ -29,13 +29,13 @@ out float vUp;
 out vec2 vUv;
 flat out vec4 vTint;
 #ifdef FAR
-out vec3 vCol;
+out vec4 vCol;
 #endif
 void main() {
   vec3 own = uMin + position.xyz * uExt;
   vRel = iP.xyz + turn(iQ, own) * iP.w; vNor = turn(iQ, normal.xyz); vUp = own.y; vTint = iT;
 #ifdef FAR
-  vCol = color.rgb * color.rgb; // stored as square roots
+  vCol = vec4(color.rgb * color.rgb, color.a); // stored as square roots; how matt it is
 #else
   vUv = uv;
 #endif
@@ -57,7 +57,7 @@ in float vUp;
 in vec2 vUv;
 flat in vec4 vTint;
 #ifdef FAR
-in vec3 vCol;
+in vec4 vCol;
 #endif
 out vec4 o;
 void main() {
@@ -66,7 +66,7 @@ void main() {
   vec3 n = g;
   float rough = 0.75;
 #ifdef FAR
-  base = vCol;
+  base = vCol.rgb; rough *= vCol.a;
 #else
   base = texture(uMap, vUv).rgb;
   vec3 t = texture(uNor, vUv).rgb; vec2 k = t.rg * 2.0 - 1.0;
@@ -176,12 +176,12 @@ export class Things {
     try { const [a, b] = await Promise.all([picture(`${u}.webp`, { srgb: true, repeat: true, aniso }), picture(`${u}_n.webp`, { repeat: true, aniso })]); k.map.value = a; k.nor.value = b; k.tex = 'ready'; } catch (e) { console.warn(`Pictures of ${id} did not load`, e); }
   }
 
-  /** A simple shape made here instead of a loaded model; colour in light values. */
-  shape(id: string, g: THREE.BufferGeometry, colour: [number, number, number]) {
+  /** A shape made here instead of a loaded model; colour in light values, or null when the shape brings its own (aircraft.ts: red, green, blue, how matt). */
+  shape(id: string, g: THREE.BufferGeometry, colour: [number, number, number] | null) {
     if (this.kinds.has(id)) return;
-    const p = g.getAttribute('position'), n = g.getAttribute('normal'), v = p.count, P = new Float32Array(v * 4), N = new Float32Array(v * 4), K = new Float32Array(v * 4);
+    const p = g.getAttribute('position'), n = g.getAttribute('normal'), c = colour ? null : g.getAttribute('color'), v = p.count, P = new Float32Array(v * 4), N = new Float32Array(v * 4), K = new Float32Array(v * 4);
     g.computeBoundingBox();
-    for (let i = 0; i < v; i++) { P.set([p.getX(i), p.getY(i), p.getZ(i), 0], i * 4); N.set([n.getX(i), n.getY(i), n.getZ(i), 0], i * 4); K.set([...colour.map(Math.sqrt), 1], i * 4); }
+    for (let i = 0; i < v; i++) { P.set([p.getX(i), p.getY(i), p.getZ(i), 0], i * 4); N.set([n.getX(i), n.getY(i), n.getZ(i), 0], i * 4); K.set(c ? [Math.sqrt(c.getX(i)), Math.sqrt(c.getY(i)), Math.sqrt(c.getZ(i)), c.getW(i)] : [...colour!.map(Math.sqrt), 1], i * 4); }
     const q = new THREE.BufferGeometry(), s = g.boundingBox!.getSize(new THREE.Vector3());
     q.setAttribute('position', new THREE.BufferAttribute(P, 4)); q.setAttribute('normal', new THREE.BufferAttribute(N, 4)); q.setAttribute('color', new THREE.BufferAttribute(K, 4)); q.setIndex(g.getIndex()); g.dispose();
     this.kinds.set(id, this.kind({ min: [0, 0, 0], ext: 1, size: [s.x, s.y, s.z] }, q, q, true));
@@ -198,22 +198,29 @@ export class Things {
     const k = this.kinds.get(id), e = this.frame.eye;
     if (k === undefined) { void this.fetch(id); return 0; }
     if (typeof k === 'string') return 0;
-    const S = s.scale ?? 1, dx = x - e.x, dy = y - e.y, dz = z - e.z, d = Math.hypot(dx, dy + (k.size[1] * S) / 2, dz), px = (Math.max(k.size[1], k.size[0] * 0.6) * S * this.focal) / Math.max(d, 0.3);
+    const { f, u, r } = this, a = s.lean ?? 0, c = Math.cos(yaw), n = Math.sin(yaw);
+    if (s.slope) u.set(-s.slope.dx, 1, -s.slope.dz).normalize(); else u.set(Math.sin(a) * c, Math.cos(a), Math.sin(a) * n);
+    f.set(c, 0, n); f.addScaledVector(u, -f.dot(u)).normalize(); r.crossVectors(f, u);
+    return this.stand(id, k, x - e.x, y - e.y, z - e.z, this.q.setFromRotationMatrix(this.m.makeBasis(f, u, r)), s);
+  }
+  /** Like put, for things that hang in the air at any angle. */
+  pose(id: string, x: number, y: number, z: number, q: THREE.Quaternion, s: Pick<Stand, 'scale' | 'tint'> = {}): number {
+    const k = this.kinds.get(id), e = this.frame.eye;
+    return k === undefined || typeof k === 'string' ? 0 : this.stand(id, k, x - e.x, y - e.y, z - e.z, this.q.copy(q), s);
+  }
+  private stand(id: string, k: Kind, dx: number, dy: number, dz: number, q: THREE.Quaternion, s: Pick<Stand, 'scale' | 'tint'>): number {
+    const S = s.scale ?? 1, d = Math.hypot(dx, dy + (k.size[1] * S) / 2, dz), px = (Math.max(k.size[1], k.size[0] * 0.6) * S * this.focal) / Math.max(d, 0.3);
     if (px < 1.2) return 0;
     this.ball.center.set(dx, dy + (k.size[1] * S) / 2, dz); this.ball.radius = k.reach * S;
     const seen = this.frustum.intersectsSphere(this.ball), shadow = d < 160;
     if (!seen && !shadow) return 0;
-    const { f, u, r } = this, a = s.lean ?? 0, c = Math.cos(yaw), n = Math.sin(yaw);
-    if (s.slope) u.set(-s.slope.dx, 1, -s.slope.dz).normalize(); else u.set(Math.sin(a) * c, Math.cos(a), Math.sin(a) * n);
-    f.set(c, 0, n); f.addScaledVector(u, -f.dot(u)).normalize(); r.crossVectors(f, u);
-    this.q.setFromRotationMatrix(this.m.makeBasis(f, u, r));
     const near = px > 26 && !k.plain;
     if (near && k.tex === 'none') void this.paint(id, k);
     const add = (b: Batch) => {
       const i = b.n * 4;
       if (i >= b.p.array.length) return;
       b.p.array[i] = dx; b.p.array[i + 1] = dy; b.p.array[i + 2] = dz; b.p.array[i + 3] = S;
-      b.q.array[i] = this.q.x; b.q.array[i + 1] = this.q.y; b.q.array[i + 2] = this.q.z; b.q.array[i + 3] = this.q.w;
+      b.q.array[i] = q.x; b.q.array[i + 1] = q.y; b.q.array[i + 2] = q.z; b.q.array[i + 3] = q.w;
       if (b.t) (b.t.array as Float32Array).set(s.tint ?? PLAIN, i);
       b.n++;
     };

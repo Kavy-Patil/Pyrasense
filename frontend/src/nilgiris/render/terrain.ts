@@ -205,7 +205,7 @@ void main() {
 #ifdef FIRE
   vec2 fu = (vPos - uBurnBox.xy) * uBurnBox.zw, fe = abs(fu - 0.5);
   float inside = step(max(fe.x, fe.y), 0.5), px = dist * uPixel;
-  vec4 burn = mix(WHOLE, texture(uBurn, vec3(fu, 0.0)), inside), paint = texture(uBurn, vec3(fu, 1.0)) * inside;
+  vec4 burn = mix(WHOLE, texture(uBurn, vec3(fu, 0.0)), inside), paint = texture(uBurn, vec3(fu, 1.0)) * inside; float soak = paint.a * uSoaked; paint *= 1.0 - uSoaked;
   float back = burn.x + ((nz.b - 0.5) * 9.0 + (nz2.r - 0.5) * 8.0) * near;
   vec3 ash = mix(texture(uMat, vec3(q / 3.2, 8.0)).rgb, texture(uMat, vec3(vec2(q.y, -q.x) * 141.0 / 1024.0, 8.0)).rgb, 0.45), soil = texture(uMat, vec3(q / 3.2, 4.0)).rgb;
   // the data layer lies on the land like thin paint: hills and woods still show
@@ -219,6 +219,8 @@ void main() {
     vec3 scorched = dot(col, vec3(0.3, 0.6, 0.1)) * mix(vec3(1.18, 0.92, 0.60), vec3(1.0, 1.1, 0.6), smoothstep(0.55, 0.8, nz2.g)) * (0.5 + 0.45 * nz.g);
     col = mix(col, mix(black, scorched, crowns * 0.8), burnt * 0.97);
     ao = mix(ao, 1.0, burnt * 0.5);
+    // water from the air: wet ash, darker than the dry one, with a sheen of the blue sky in patches; a blue plain would look like a lake
+    if (soak > 0.004) { float pool = smoothstep(0.50, 0.68, nz.g * 0.6 + nz2.r * 0.4); col = mix(col, mix(col * vec3(0.52, 0.72, 0.98) + vec3(0.001, 0.004, 0.009), vec3(0.034, 0.055, 0.080), pool * 0.62), smoothstep(0.25, 0.75, soak) * burnt * 0.9); }
   }
   // fire lines: grass and litter scraped away down to the red soil; never thinner than a pixel, or they would vanish from afar
   float strip = 1.0 - smoothstep(-0.7, 0.7, burn.z - max(0.0, px * 0.8 - 5.0) + (nz.r - 0.5) * 2.2 * near);

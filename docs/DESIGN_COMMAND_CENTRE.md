@@ -225,7 +225,7 @@ Inactive story steps drop to dim, never to an opacity, so they stay above 4.5:1.
 | amber | `#fac547` | Simulated data, unusual activity |
 | orange | `#fc7f41` | Fire, high risk, potential fire |
 | red | `#f75265` | Critical only: verified incident, coverage gap |
-| blue | `#67aaed` | Water and moisture |
+| blue | `#67aaed` | Water and moisture, aircraft that carry water, ground they have put out |
 | veg / forest | `#62d286` / `#3f8254` | Vegetation, available crews |
 
 Risk ramp: low `#62c37a`, moderate `#f0c543`, high `#f77e35`, critical `#f44657`. Risk fill is never the only cue: confidence is shown with hatching and a separate chip.
@@ -327,7 +327,9 @@ Six cells in a strip: a one-colour icon, a label, a value and its scope. The val
 
 Round 42px buttons at the bottom right: compass (turns with the map; click to face north), tilt, zoom and fit. The 2D/3D switch and Layers sit in the top bar. Layers opens picture previews of each map style.
 
-Over every map, 2D or 3D: Overview, Top, Fire, Animals and Labels. Fire and Animals go to the next one with each press and name it in a short note, or say why there is none. The two maps share one camera, so a switch keeps the place. A map keeps its place in the free area while panels open and close, until somebody moves it by hand.
+Over every map, 2D or 3D: Overview, Top, Fire, Animals and Labels. A simulation with aircraft has Aircraft as well, after Animals. Fire, Animals and Aircraft go to the next one with each press and name it in a short note, or say why there is none. The two maps share one camera, so a switch keeps the place. A map keeps its place in the free area while panels open and close, until somebody moves it by hand.
+
+During a run there is one more button, Film, first in the row. It is on when a run starts, and shown in the accent colour like every selected control. The camera then moves by itself, and a caption at the bottom of the map says in a few words what is on the picture: "Nobody has reported this fire yet", "Helicopter 1 brings 3,500 L of water". While it films there are no pins, labels or lines on the land. The first touch of the map, or a button that goes somewhere, ends it; the picture stays where it is, and pins and lines are back. Where the side panel would cover most of the map (under 1100px) it folds away as a run starts.
 
 ### Ground
 
@@ -339,7 +341,7 @@ A label stands beside its badge, else below or above it; a zone's name stands at
 
 ### Realistic 3D
 
-The land, plants, animals, vehicles and flames look like themselves: photographed materials, true scale, real sun and sky. Nothing in the picture glows, floats or is outlined. Everything that carries meaning is drawn over it as a flat layer in the interface's own style: round pins with a ring in the state colour, dark label pills, and lines of constant width for zones, routes and tracks. Pins that would cover each other shrink to dots, and labels wait until there is room. Pictures of animals appear only where they stand for a species: list, card and pins.
+The land, plants, animals, vehicles and flames look like themselves: photographed materials, true scale, real sun and sky. Nothing in the picture glows, floats or is outlined. Everything that carries meaning is drawn over it as a flat layer in the interface's own style: round pins with a ring in the state colour, dark label pills, and lines of constant width for zones, routes and tracks. Pins that would cover each other shrink to dots, and labels wait until there is room. Aircraft are real shapes too, in a livery of our own without anybody's markings; their way to the reservoir is a dashed line in blue. Pictures of animals appear only where they stand for a species: list, card and pins.
 
 ### Clock and time of day
 
@@ -355,7 +357,8 @@ Panels that need a selection show an empty state with a one-line next step. Load
 - Transitions name their properties; nothing uses `transition: all` or animates width, height, top or left.
 - Nothing animates on keyboard actions. Data does not re-animate on mount; numbers move only when a user action changes them.
 - The story's scroll reveals run only when JavaScript has loaded, so content is never hidden at rest.
-- With reduced motion: movement, loops and scaling stop. Short colour and opacity fades remain because they explain what changed.
+- The film camera of a run is the one thing that moves a map without being asked each time. It glides: no cuts, no jerks, at most about 100 degrees a second, 15 seconds a picture at most, above the trees. Whoever touches the map has it at once.
+- With reduced motion: movement, loops and scaling stop. The film camera then only goes to the fire once. Short colour and opacity fades remain because they explain what changed.
 
 ## Do's and Don'ts
 
@@ -376,6 +379,7 @@ Panels that need a selection show an empty state with a one-line next step. Load
 - Don't use uppercase tracked labels, eyebrows or numbered section labels.
 - Don't nest cards inside cards.
 - Don't show a success state the system did not reach, or a metric it did not measure.
+- Don't let the picture claim more than the run: where aircraft fly fewer rounds than are counted, the legend says so. Water falls on the picture before the ground under it gets wet.
 
 ## Responsive Behavior
 

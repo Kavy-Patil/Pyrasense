@@ -142,6 +142,48 @@ Found and fixed on the way:
 
 Checks: `npm run fire3d:test` has 14 new ones (39); every other check still passes.
 
+## 8. Aircraft (26 Dec 2026, browser engine 1.3)
+
+Two helicopters and a water plane can now help the crews: in the engine, in the setup and live panel, on both maps, in the
+comparison and in the 11 languages. Rules, sources, results and limits: `docs/AIRCRAFT.md`. Without aircraft every run is the same
+as in engine 1.2 (80 runs, 4,560 steps compared).
+
+Found by the new tests while finishing it, and fixed:
+
+| Problem | Fix |
+|---|---|
+| An aircraft whose piece of edge was out dropped its load on another fire 4.3 km away in the same minute | it flies there with its load and needs the time for it (`act` in `sim/air.ts`) |
+| Water could erase a fire that starts later in the same ten minutes | `Fire.putOut` keeps the coming ignitions (`sparks` in `sim/fire.ts`) |
+| The water plane circled longer than its fuel lasts | fuel is checked while it circles |
+| Aircraft that were called again on their way home got ready in mid-air | they turn round, or land and refuel first |
+| On the maps both helicopters flew in at the same spot, so that two looked like one, and the plane passed 14 m under a hovering helicopter | each one looks ahead along its round and waits its turn (`three/flights.ts`) |
+| The name of an aircraft covered the aircraft in 3D | names of things in the air stand beside or above their badge (`render/pins.ts`) |
+
+Checks: `npm run air:test` (36) is new, `db:test` has 11 more than this file last said (54), `fire3d:test` 4 more (43), `grid:test` 3 more (76).
+
+Also changed: test builds no longer copy the 86 MB of `public/` each time (`vite.config.ts`), and the comparisons are now called
+**Detection**, **Replanning** and **Aircraft**.
+
+## 9. Aircraft that can be seen, and a camera that films the run (26 Dec 2026)
+
+After section 8 a normal run still showed no aircraft: they had to be switched on in the setup, the camera stayed far away over the
+whole area, and on the picture they passed in a flash. Now every run has two helicopters, and the camera flies to the fire by itself and
+films it (**Film** in the bar over the map; `docs/AIRCRAFT.md` section 6). The engine is the same: results for the same settings did not
+change. A run with the settings it opens with now has helicopters, so its numbers differ from before.
+
+| Problem | Fix |
+|---|---|
+| No aircraft unless somebody switched them on | two helicopters are chosen at first (`sim/setup.ts`); the Detection and Replanning comparisons leave them out |
+| While a run played, aircraft flew up to 12 times too fast to follow | at most about 2 to 3 times, and the run plays slower while they come (`three/flights.ts`, `three/film.ts`) |
+| Burnt ground turned wet before any water had fallen on it, and looked like a lake | the picture waits for the first drop; wet ash is dark with a bluish sheen |
+| With two fires far apart, about a fifth of the falling water was drawn between them | an aircraft first flies to the new fire (`three/flights.ts`); `air:test` has a check that failed before |
+| A helicopter that was called back soon after a drop jumped 14 km to its reservoir | it flies there |
+| Crews stood hidden under trees, and herds raced across the picture | the camera looks for a free view (`lookout` in `three/place.ts`), and animals near it walk at their real speed |
+| In a narrow window nothing on the map said where to start a run | the bar below the map has a **Run simulation** button of its own |
+
+Checks: `air:test` 39 (3 new), `fire3d:test` 53 (10 new). The film was also looked at picture by picture in the dev server, in 3D and
+in 2D, in a narrow and in a wide window. Not tried: a real phone.
+
 ## Changed files
 
 - `backend/app/services/sim/fire.py`, `replan.py`, `response.py`, `params.py` (`ENGINE_VERSION` 1.2)
@@ -169,6 +211,17 @@ Checks: `npm run fire3d:test` has 14 new ones (39); every other check still pass
   `nilgiris/render/`, `modes/Simulation.tsx`, `ScenarioLab.tsx`, `story/`, `state/store.tsx`, `utils/risk.ts`,
   `utils/format.ts`, `sim/world.ts` (one capital letter), `index.css`; `DEBUG_GUIDE.md`, `DESIGN.md`,
   `THIRD_PARTY_NOTICES.md`, `frontend/README.md`
+- 26 Dec, aircraft: new `docs/AIRCRAFT.md`, and in `frontend/src/` `sim/air.ts`, `sim/airtest.ts`, `three/flights.ts`,
+  `components/maps/airLayer.ts`, `nilgiris/render/aircraft.ts`, `nilgiris/render/spray.ts`; changes in `sim/` (`engine.ts`
+  `ENGINE_VERSION` 1.3, `fire.ts`, `fronts.ts`, `metrics.ts`, `params.ts`, `response.ts`, `types.ts`, `world.ts`, `SimProvider.tsx`,
+  `dbtest.ts`), `modes/Simulation.tsx`, `components/maps/`, `nilgiris/render/` (`burn.ts`, `pins.ts`, `terrain.ts`, `things.ts`),
+  `three/` (`Sim3D.tsx`, `landscape.ts`, `place.ts`, `placetest.ts`, `props.ts`, `scene3d.ts`), `command/base.css`,
+  `i18n/lang/` (113 new texts in each file), `server/pyrasenseDb.mjs` (litres as a unit), `package.json`, `vite.config.ts`;
+  `README.md`, `DEBUG_GUIDE.md`, `THIRD_PARTY_NOTICES.md`, `frontend/README.md` and three files in `docs/`
+- 26 Dec, film camera: new in `frontend/src/` `three/film.ts`, `components/maps/film2d.ts`, `sim/setup.ts`; changes in
+  `nilgiris/render/` (`orbit.ts`, `blaze.ts`, `terrain.ts`), `three/` (`flights.ts`, `hud.tsx`, `landscape.ts`, `place.ts`,
+  `placetest.ts`, `scene3d.ts`, `Sim3D.tsx`), `components/maps/` (`MapCanvas.tsx`, `MapChrome.tsx`, `MapTools.tsx`, `airLayer.ts`),
+  `command/CommandApp.tsx`, `command/base.css`, `modes/Simulation.tsx`, `sim/SimProvider.tsx`, `sim/airtest.ts`, `i18n/lang/`
 - 22 Dec, documents: `README.md`, `DEBUG_GUIDE.md`, `DESIGN.md`, `THIRD_PARTY_NOTICES.md`, `docs/DATA_PLAN.md`,
   `frontend/README.md`
 - `FIXES.md` (this file)

@@ -17,7 +17,7 @@ const S = Math.max(ROWS, COLS) / 64;
 import { Terrain, waterTime } from './terrain';
 import { seeThrough, Vegetation } from './vegetation';
 import { Herds, disposeAnimalGeometry } from './animals';
-import { Cameras, Markers, Units } from './props';
+import { Aircraft, Cameras, Markers, Units } from './props';
 import { Fire3D } from './fire3d';
 
 /** The fire as times instead of a snapshot, for a view that draws it moving. */
@@ -30,6 +30,8 @@ export interface SpreadTimes {
   minute: number;
   /** fire lines as far as they are built */
   lines: BuiltLine[];
+  /** minute at which water from the air put each cell out, Infinity for never */
+  wet?: ArrayLike<number> | null;
 }
 
 /** What both 3D views can do: the realistic landscape (landscape.ts) and this plain model. open.ts chooses. */
@@ -41,6 +43,13 @@ export interface View3D {
   topView(): void;
   focusFire(): boolean;
   nextHerd(): string | null;
+  /** Flies to the next aircraft and says what it does; null when none is out. */
+  nextAircraft(): string | null;
+  /** Hands the camera to the film (film.ts), or takes it back. onFilm: somebody took hold of it; onBeat: how many milliseconds a step of the run should take; onCaption: what is on the picture. */
+  film(on: boolean): void;
+  onFilm: ((on: boolean) => void) | null;
+  onBeat: ((ms: number | null) => void) | null;
+  onCaption: ((text: string) => void) | null;
   onCompass: ((deg: number) => void) | null;
   onClock: ((label: string) => void) | null;
   onContextLost: (() => void) | null;
@@ -59,6 +68,8 @@ export interface ViewState {
   disturbances: Disturbance[];
   showTruth: boolean;
   spread?: SpreadTimes | null;
+  /** the run has come to its last step */
+  over?: boolean;
 }
 
 /** A line draped on the ground: a wildlife track, a zone outline, a satellite footprint. Points are [row, col]. */
@@ -102,6 +113,7 @@ export class Scene3D implements View3D {
   private herds = new Herds();
   private cams: Cameras;
   private units: Units;
+  private aircraft: Aircraft;
   private markers: Markers;
   private fire: Fire3D;
   private sun: THREE.DirectionalLight;
@@ -122,6 +134,11 @@ export class Scene3D implements View3D {
   onClock: ((label: string) => void) | null = null;
   /** Called if the browser takes the WebGL context away; the React wrapper then offers a restart. */
   onContextLost: (() => void) | null = null;
+  onFilm: ((on: boolean) => void) | null = null;
+  onBeat: ((ms: number | null) => void) | null = null;
+  onCaption: ((text: string) => void) | null = null;
+  /** the film camera of this simple model: it goes to the fire once and then circles it */
+  private filming = false; private filmed = false;
   private stopWatching: () => void;
 
   constructor(private host: HTMLElement, inputs: SimInputs) {
@@ -149,12 +166,15 @@ export class Scene3D implements View3D {
     this.controls.maxDistance = 150 * S;
     this.controls.maxPolarAngle = 1.42;
     this.controls.screenSpacePanning = false;
+    this.controls.autoRotateSpeed = 0.8;
+    this.controls.addEventListener('start', () => this.stopFilm());
 
     this.hf = new HeightField(inputs.terrain);
     this.terrain = new Terrain(inputs.terrain, this.hf);
     this.veg = new Vegetation(inputs.terrain, inputs.assets, this.hf);
     this.cams = new Cameras(inputs.devices, this.hf);
     this.units = new Units(this.hf);
+    this.aircraft = new Aircraft(this.hf, this.calm);
     this.markers = new Markers(inputs.assets, this.hf);
     this.fire = new Fire3D(this.hf);
 
@@ -184,7 +204,7 @@ export class Scene3D implements View3D {
     this.moon.position.set(-60 * S, 90 * S, -40 * S);
     this.scene.add(this.hemi, this.sun, this.sun.target, this.moon);
 
-    this.scene.add(this.terrain.group, this.veg.group, this.herds.group, this.cams.group, this.units.group, this.markers.group, this.fire.group);
+    this.scene.add(this.terrain.group, this.veg.group, this.herds.group, this.cams.group, this.units.group, this.aircraft.group, this.markers.group, this.fire.group);
     this.resetView(false);
     this.fire.setCamera(this.camera, h);
     // until a run starts, show the herds grazing at home
@@ -213,7 +233,9 @@ export class Scene3D implements View3D {
       this.veg.setFire(s.fire, key);
       this.fire.setFire(s.fire, key);
     }
+    if (this.filming && !this.filmed && s.fire && this.fire.focus()) { this.filmed = true; this.toFire(); }
     this.fire.setWeather(f?.weather ?? null);
+    this.aircraft.sync(f?.aircraft ?? [], f?.t_min ?? 0);
     if (f) {
       this.herds.sync(f.herds);
       this.cams.sync(f.cameras);
@@ -256,6 +278,7 @@ export class Scene3D implements View3D {
     this.cams.group.visible = !!s.cameras;
     if (s.cameras) this.cams.sync(s.cameras);
     this.units.sync(s.units);
+    this.aircraft.sync([], 0);
     this.markers.syncAlerts([]);
     this.markers.syncAnomalies(s.anomalies);
     this.markers.syncTruth([], [], null, false);
@@ -380,20 +403,30 @@ export class Scene3D implements View3D {
     this.herds.setLabels(v);
     this.cams.setLabels(v);
     this.units.setLabels(v);
+    this.aircraft.setLabels(v);
     this.markers.setLabels(v);
   }
 
   // ---------- camera moves ----------
   private centre() { return new THREE.Vector3(0, this.hf.maxH * 0.35, 3 * S); }
+  film(on: boolean) {
+    if (on === this.filming) return;
+    this.filming = on; this.filmed = false;
+    this.controls.autoRotate = on && !this.calm;
+  }
+  private stopFilm() { if (!this.filming) return; this.film(false); this.onFilm?.(false); }
   resetView(animate = true) {
+    this.stopFilm();
     const t = this.centre();
     this.moveTo(t, t.clone().add(new THREE.Vector3(-18, 60, 70).multiplyScalar(S)), animate);
   }
   topView() {
+    this.stopFilm();
     const t = this.centre();
     this.moveTo(t, t.clone().add(new THREE.Vector3(0, 92 * S, 0.1)), true);
   }
-  focusFire(): boolean {
+  focusFire(): boolean { this.stopFilm(); return this.toFire(); }
+  private toFire(): boolean {
     const p = this.fire.focus() ?? this.units.centroid();
     if (!p) return false;
     p.y = this.hf.atXZ(p.x, p.z);
@@ -404,6 +437,7 @@ export class Scene3D implements View3D {
   nextHerd(): string | null {
     const list = this.herds.list();
     if (!list.length || !this.herds.group.visible) return null;
+    this.stopFilm();
     this.herdFocus = (this.herdFocus + 1) % list.length;
     const h = list[this.herdFocus];
     const p = h.position;
@@ -414,6 +448,14 @@ export class Scene3D implements View3D {
     const off = new THREE.Vector3(Math.sin(a) * 4.4, 1.9, -Math.cos(a) * 4.4).multiplyScalar(dist);
     this.moveTo(p, p.clone().add(off), true);
     return `${h.id}, ${h.view?.species ?? ''}`;
+  }
+  nextAircraft(): string | null {
+    const s = this.aircraft.next();
+    if (!s) return null;
+    this.stopFilm();
+    const p = new THREE.Vector3(s.x, this.hf.atXZ(s.x, s.z) + 0.8, s.z);
+    this.moveTo(p, p.clone().add(new THREE.Vector3(-5, 4.5, 9)), true);
+    return s.text;
   }
   private moveTo(target: THREE.Vector3, pos: THREE.Vector3, animate: boolean) {
     if (!animate || this.calm) {
@@ -469,6 +511,7 @@ export class Scene3D implements View3D {
     this.herds.update(dt, time, this.hf, this.calm);
     this.cams.update(dt, time);
     this.units.update(dt, time);
+    this.aircraft.update(dt, time);
     this.markers.update(time);
     this.fire.update(dt, time, this.calm);
     if (this.onCompass) {

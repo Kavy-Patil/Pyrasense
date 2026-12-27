@@ -2,7 +2,7 @@
 // NONE of these numbers are calibrated. They are illustrative settings chosen
 // so the simulated world behaves plausibly. Results are "in this simulation".
 import type { LandCover } from '../types';
-import type { HerdDef, Policy, SimConfig } from './types';
+import type { AirPolicy, HerdDef, Policy, SimConfig } from './types';
 
 export interface SpeciesParams { normal_m_s: number; flee_m_s: number; trigger_m: number; lambda: number; }
 
@@ -87,6 +87,35 @@ export const PARAMS = {
     max_rounds: 8,
     front_link_cells: 15, // a burning area within 1.5 km of a known alert is a known front
   },
+  /**
+   * Aircraft (policy.air), sim/air.ts. Loads, places and speeds follow real aircraft and the real map; docs/AIRCRAFT.md has the
+   * sources. Places are kilometres east and south of the middle of the study area.
+   */
+  air: {
+    middle: [76.46, 11.5] as [number, number], // longitude and latitude the places below are counted from
+    /**
+     * Like the Mi-17 V5 with a Bambi bucket that the Indian Air Force flew over Coonoor in March 2024. It came from Sulur, 94 km away;
+     * here helicopters stand by at Ooty through the fire season.
+     */
+    helicopter: {
+      litres: 3500, base: { name: 'Ooty', east_km: 25.2, south_km: 9.9 }, reservoir: { name: 'Glenmorgan reservoir', east_km: 14.3, south_km: 0 },
+      ferry_kmh: 220, loaded_kmh: 130, empty_kmh: 160, fill_min: 2.5, drop_min: 2, ready_min: 15, endurance_min: 150, refuel_min: 60, max_wind_m_s: 13,
+    },
+    /** Like the Canadair CL-415, a flying boat. India has none: a what-if. Pykara is the nearest reservoir with a clear run of more than 2 km. */
+    water_plane: {
+      litres: 6100, base: { name: 'Pykara', east_km: 15.2, south_km: 5.3 }, reservoir: { name: 'Pykara reservoir', east_km: 15.2, south_km: 5.3 },
+      ferry_kmh: 290, loaded_kmh: 270, empty_kmh: 290, fill_min: 2.5, drop_min: 1.5, ready_min: 15, endurance_min: 200, refuel_min: 60, max_wind_m_s: 15,
+    },
+    /** Litres that must reach the flames to put out the front in one cell (100 m of it), in still air; crowns keep part of it from the ground. */
+    need_l: { grass: 2500, cropland: 2500, shrub: 4500, tree: 6500, built: 8000, bare: 800, water: 0 } as Record<LandCover, number>,
+    need_per_m_s: 0.04, // more in wind: the flames are fiercer
+    drift_per_m_s: 0.045, // share of a load the wind carries off, per m/s
+    drift_max: 0.5,
+    cells_per_load: 3, // one load is dropped along at most three cells
+    run_cells: 3, // over the fire they attack the best edge within 300 m; if there is none they fly on with their load
+    watch_min: 30, // they circle this long over a fire with nothing left to attack before they fly home
+    aim: { place_cells: 6, place: 1.5, risk: 0.6, finish: 2.5 }, // what counts beside the edge the fire crosses first
+  },
 };
 
 export const HERDS: HerdDef[] = [
@@ -104,6 +133,14 @@ export const DEFAULT_POLICY: Policy = {
   dispatch_on: 'verified_incident',
   strategy: 'optimised',
   replan: 'none',
+};
+
+/** The aircraft a run can have on call. */
+export type AirChoice = 'none' | 'helicopters' | 'both';
+export const AIR_CHOICES: Record<AirChoice, AirPolicy> = {
+  none: { helicopters: 0, water_planes: 0 },
+  helicopters: { helicopters: 2, water_planes: 0 },
+  both: { helicopters: 2, water_planes: 1 },
 };
 
 const base = (o: Partial<SimConfig> & Pick<SimConfig, 'id' | 'name' | 'description' | 'tests'>): SimConfig => ({
@@ -176,12 +213,34 @@ export const SCENARIOS: SimConfig[] = [
     }],
     policy: { ...DEFAULT_POLICY, replan: 'adaptive' },
   }),
+  base({
+    id: 'dry-wind',
+    name: 'Dry wind: a fast fire far from the crews',
+    description: 'A grass fire starts at 10:00 IST on the central slope. The weather is set for this scenario: 33 °C, 25% humidity and 7 m/s of wind from the north. The crews come from the far corners of the area. Two helicopters stand by at Ooty.',
+    tests: 'How much does water from the air save while the crews still work on their line?',
+    real_land: true,
+    start_utc: '2021-03-14T03:30:00Z', // 09:00 IST
+    ignitions: [{ row: 19, col: 29, at_min: 60 }],
+    weather: { temperature_c: 33, relative_humidity_pct: 25, wind_speed_m_s: 7, wind_from_deg: 0 },
+    policy: { ...DEFAULT_POLICY, air: AIR_CHOICES.helicopters },
+    // The middle run of 40: 84 ha with crews only, 58 ha with two helicopters, 48 ha with the water plane as well.
+    seed: 1,
+  }),
 ];
 
 /** Wind Shift comparison: the same run with the first plan kept, and with adaptive replanning. */
 export const REPLAN_VARIANTS: { name: string; short: string; replan: 'none' | 'adaptive' }[] = [
   { name: 'Original strategy: the first plan stands, only idle units go to new fires', short: 'Original', replan: 'none' },
   { name: 'Adaptive: units re-planned across all fronts after each disruption or new fire', short: 'Adaptive', replan: 'adaptive' },
+];
+
+/** What the setup calls a policy's aircraft. */
+export const airChoiceOf = (p?: AirPolicy): AirChoice => (p?.water_planes ? 'both' : p?.helicopters ? 'helicopters' : 'none');
+/** Aircraft comparison: the same run with ground crews only, and with help from the air. */
+export const AIR_VARIANTS: { name: string; short: string; air: AirChoice }[] = [
+  { name: 'Ground crews only', short: 'Ground only', air: 'none' },
+  { name: 'Ground crews and two helicopters', short: '+ Helicopters', air: 'helicopters' },
+  { name: 'Ground crews, two helicopters and a water plane', short: '+ Water plane', air: 'both' },
 ];
 
 /** The four policies compared on identical conditions (Part D.6). */

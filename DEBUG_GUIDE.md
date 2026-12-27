@@ -31,13 +31,14 @@ Then open http://127.0.0.1:5173.
 |---|---|
 | `npm run build` | passes: type check plus build. Vite warns that one chunk is over 500 kB (three.js); that is a warning, not an error |
 | `npm run sim:test` | 9 checks pass. Engine self-test on the built-in demo data: determinism, fire exactness, alert pathways |
-| `npm run db:test` | 43 checks pass. Whole pipeline on a copy of the real database: load, every scenario, saving runs, comparisons, a live disruption, bad saves refused |
+| `npm run db:test` | 54 checks pass. Whole pipeline on a copy of the real database: load, every scenario, saving runs, runs with aircraft, comparisons, a live disruption, the online copy, bad saves refused |
 | `npm run wind:test` | 21 checks pass. Wind Shift on the real database: no restart, burned cells never come back, exact re-timing at a wind change (with lines, drifting weather and repeated shifts), unreported fires ignored by the replanner, failed unit never reused, no teleporting, unique front ids, determinism, live = scheduled disruption |
 | `npm run wind:test -- --study` | Adds the 10-seed Original vs Adaptive table |
-| `npm run grid:test` | 73 checks pass, on 64×64, 40×90 and 100×72 maps with deliberately messy data, both plain 3D views included |
+| `npm run air:test` | 39 checks pass. Aircraft on the real database: water against a slow calculation of its own, no jumps or speeding, fuel, daylight and wind limits, only reported fires, every litre counted once, without aircraft the same end states as engine 1.2, and on the maps nobody flies through anybody. `node .airtest/airtest.js trace dry-wind both` prints one run, `compare 40` the table of `docs/AIRCRAFT.md` |
+| `npm run grid:test` | 76 checks pass, on 64×64, 40×90 and 100×72 maps with deliberately messy data, both plain 3D views included |
 | `npm run wildlife:test` | 37 checks pass. The animals page's simulation on the real map of the Nilgiris |
 | `npm run lang:check` | All 11 language files are complete (1 line each), then a list of what still shows in English |
-| `npm run fire3d:test` | 39 checks pass. The realistic 3D view shows what the simulation says, the buttons over the maps go where they say, and warnings stay readable in a crowd |
+| `npm run fire3d:test` | 53 checks pass. The realistic 3D view shows what the simulation says, the buttons over the maps go where they say, warnings stay readable in a crowd, and the film camera is at the fire in time, stays above the trees and shows what its caption says (about 12 seconds) |
 
 These were run on this machine on 2026-12-20, from a fresh unzip of the previous zip with identical code. Since then only this guide and two README lines changed, and `backend/pyrasense.db` was added to the zip.
 
@@ -47,6 +48,10 @@ Re-run the same evening with the realistic 3D view and the animals page: all of 
 
 Re-run on 2026-12-23 with the new maps, and again after the merge (1a): the build and every website check above pass, and the 12 data checks.
 The Python backend and `ai_engine` tests were not run after the merge; their files are exactly those of the 3D version.
+
+Re-run on 2026-12-26 with the aircraft (engine 1.3): both builds, every website check above and the 12 data checks pass. 80 runs without
+aircraft are the same as in engine 1.2 at every one of their 4,560 steps. The Python tests were not run; their files did not change.
+The same day again with the film camera and aircraft in every run: both builds and every website check above.
 
 ### Backend (Python, optional)
 
@@ -151,7 +156,7 @@ data/prepared/nilgiris_public_2021/  --(backend loader)-->  database/pyrasense_d
                                    |
 frontend/src/services/source.ts -> api.ts (data check: utils/sanitize.ts) -> state/store.tsx -> modes/*, components/maps/*, three/*
                                    |
-frontend/src/sim/  browser simulation engine, ENGINE_VERSION 1.2 (a TypeScript port of backend/app/services/sim/, with the Python 1.2 wind-model fixes, docs/WIND_SHIFT.md §4a)
+frontend/src/sim/  browser simulation engine, ENGINE_VERSION 1.3 (a TypeScript port of backend/app/services/sim/ with the Python 1.2 wind-model fixes, docs/WIND_SHIFT.md §4a, plus aircraft, docs/AIRCRAFT.md)
 ```
 
 - The website never calls the Python backend. Both engines read the same database.
@@ -165,6 +170,8 @@ frontend/src/sim/  browser simulation engine, ENGINE_VERSION 1.2 (a TypeScript p
 | Fire spread | `frontend/src/sim/fire.ts` (arrival-time heap; `reweather`, `cutLine`, `forecast`) |
 | Crews and dispatch | `frontend/src/sim/response.ts` (`dispatch`, `assignUnit`, `releaseUnit`, `failUnit`, `moveUnits`) |
 | Fronts and replanning | `frontend/src/sim/fronts.ts`, `frontend/src/sim/replan.ts` |
+| Aircraft | `frontend/src/sim/air.ts` (what they do), `fire.ts` `putOut` (what water does), `frontend/src/three/flights.ts` (how they fly on the picture), `components/maps/airLayer.ts` (2D), `nilgiris/render/aircraft.ts` and `spray.ts` (3D). What the setup starts with: `sim/setup.ts` |
+| Film camera of a run | `frontend/src/three/film.ts` (what comes next, from where, how long, how fast the run plays), `nilgiris/render/orbit.ts` (`guide`, `release`: the camera itself), `three/landscape.ts` (`direct`), `components/maps/film2d.ts` (2D) |
 | Parameters | `frontend/src/sim/params.ts` (`PARAMS.replan`, scenarios, comparison variants) |
 | Metrics | `frontend/src/sim/metrics.ts` |
 | Live UI and saving | `frontend/src/sim/SimProvider.tsx`, `frontend/src/modes/Simulation.tsx`, `frontend/src/sim/persist.ts` |
@@ -176,7 +183,7 @@ frontend/src/sim/  browser simulation engine, ENGINE_VERSION 1.2 (a TypeScript p
 | Database server | `frontend/server/pyrasenseDb.mjs` (+ `.d.mts` types) |
 | Model results page | `frontend/src/modes/ModelResults.tsx`, `frontend/src/data/ml/wildlifeModel.json` (extracted from `ai_engine/` reports) |
 | Python engine | `backend/app/services/sim/` (`engine.py`, `response.py`, `replan.py`, `fire.py`, `metrics.py`) |
-| Specs | `docs/PYRASENSE_HANDOFF.md` (build spec), `docs/WIND_SHIFT.md`, `docs/DATABASE.md`, `docs/PRE_INTEGRATION_AUDIT.md` |
+| Specs | `docs/PYRASENSE_HANDOFF.md` (build spec), `docs/WIND_SHIFT.md`, `docs/AIRCRAFT.md`, `docs/DATABASE.md`, `docs/PRE_INTEGRATION_AUDIT.md` |
 
 ## 3. What was checked in the browser
 
@@ -189,10 +196,15 @@ These were done by hand in the dev server on 2026-12-20:
   - 79 ha burns;
   - the run is saved.
 - **Live disruption:** "Fail unit" (Dozer 1) mid-run applies at the next step. It is stored as a `disrupt` row in `sim_operator_actions`.
-- **Compare › Original vs Adaptive** (10 seeds): median burned after the disruption is 82 ha with the original plan and 43 ha with adaptive, lower on 10 of 10 seeds. This is the browser engine's result only. The comparison is saved to the database. (That was engine 1.1. With engine 1.2, `npm run wind:test -- --study` gives 83 ha and 43 ha, still lower on 10 of 10 seeds.)
+- **Compare › Original vs Adaptive** (now called **Replanning**; 10 seeds): median burned after the disruption is 82 ha with the original plan and 43 ha with adaptive, lower on 10 of 10 seeds. This is the browser engine's result only. The comparison is saved to the database. (That was engine 1.1. With engine 1.2, `npm run wind:test -- --study` gives 83 ha and 43 ha, still lower on 10 of 10 seeds.)
 - **Data page:** the wildlife model section renders.
 - **Story site:** the architecture section renders.
 - **Console:** no errors from fresh page loads after the final fix. One React duplicate-key warning (front id `FA-02`) was found and fixed (see 4.2).
+
+Aircraft, by hand on 2026-12-26 in the dev server: setup, live panel, results, chart and **Compare › Aircraft** on Dry wind (10 seeds: 84, 58
+and 48 ha); both maps with ways, wet ground, drops, refuelling at the reservoir and the plain 3D model; the panel in Hindi, in Tamil at
+375 px and in Urdu. The finished online build was served as plain files and runs the scenario in 3D without console errors. Not tried: a
+real phone, and a sound judgement of the 11 translations, which no native speaker has read.
 
 ## 4. Known problems and suspects
 
@@ -218,6 +230,7 @@ Both now have regression tests in `backend/tests/test_wind_shift.py`.
 ### 4.3 Differences between the two engines (not necessarily bugs; worth checking)
 
 - **Sealed fires.** The TypeScript engine *seals* a fire once its built line covers its open edge (containment), so a later wind reversal cannot re-open it. Check what the Python engine does. This changes how strongly the wind reversal matters.
+- **A contained fire can still grow in the TypeScript engine.** `containmentStep` (`response.ts`) seals only the edge that has no line yet. Over line that is already finished the fire creeps on at 3 % of its speed (`LINE_SLOWDOWN`), and because the fire already counts as contained, the crews hold their place. In the Dry wind scenario with crews only, 34 of 84 ha burn after the message "Fire contained" (measured 2026-12-26). It was so in engine 1.2; a change would move every published result, so it was left alone. Aircraft put such places out, which is a large part of what they save (`docs/AIRCRAFT.md`, section 5).
 - **Numbers.** `docs/WIND_SHIFT.md` reports the Python engine's study numbers. The website reports its own. Do not mix them.
 - **Unit movement.** A unit's position is a straight line from where it was dispatched (`from`) toward its target. `wind:test` checks that no unit moves faster than its speed (the worst case is 91 % of the allowed distance). Road or terrain routing is not modelled.
 

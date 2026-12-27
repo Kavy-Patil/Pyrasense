@@ -9,11 +9,11 @@ for (let dr = -2; dr <= 2; dr++) for (let dc = -2; dc <= 2; dc++) if (dr || dc) 
 
 /** Burning cells, plus reached cells that still border a cell the fire has not reached yet. */
 export function activeCells(w: World, T: number): number[] {
-  const { arrival, burnMin } = w.fire;
+  const { arrival, burnMin, outAt } = w.fire;
   const out: number[] = [];
   for (let u = 0; u < N; u++) {
     const a = arrival[u];
-    if (a > T) continue;
+    if (a > T || outAt[u] <= T) continue; // not reached yet, or put out from the air
     if (T < a + burnMin[u]) { out.push(u); continue; }
     const ur = Math.floor(u / GRID.cols), uc = u % GRID.cols;
     for (const [dr, dc] of STEPS) {

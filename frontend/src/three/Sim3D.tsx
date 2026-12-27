@@ -4,14 +4,14 @@ import { useEffect, useRef, useState } from 'react';
 import { useSim } from '../sim/SimProvider';
 import { follow3D } from '../command/goTo';
 import { useCellClick } from '../components/maps/useCellClick';
-import { MapNote, MapTools, useNote } from '../components/maps/MapTools';
+import { MapNote, MapTools, NO_AIRCRAFT, useNote } from '../components/maps/MapTools';
 import { closeView, openView } from './open';
 import { builtAt } from './built';
 import type { View3D } from './scene3d';
 import { C } from '../theme';
 import { GRID } from '../config';
 import { sourceInfo } from '../services/source';
-import { ClockCompass, ContextLost, FreeAreaNote, LANDSCAPE_SOURCES, Loading3D, useCompact, WindChip } from './hud';
+import { ClockCompass, ContextLost, FilmCaption, FreeAreaNote, LANDSCAPE_SOURCES, Loading3D, useCompact, WindChip } from './hud';
 
 export default function Sim3D({ labels, onLabels }: { labels: boolean; onLabels: (v: boolean) => void }) {
   const sim = useSim();
@@ -36,6 +36,7 @@ export default function Sim3D({ labels, onLabels }: { labels: boolean; onLabels:
   // narrow map area: icon-only toolbar
   const hudRef = useRef<HTMLDivElement>(null);
   const compact = useCompact(hudRef);
+  const { film, setFilm, caption, setCaption, tempo } = sim;
 
   useEffect(() => {
     const host = hostRef.current;
@@ -54,13 +55,16 @@ export default function Sim3D({ labels, onLabels }: { labels: boolean; onLabels:
       };
       view.onClock = setClock;
       view.onContextLost = () => setLost(true);
+      view.onFilm = (on) => setFilm(on);
+      view.onBeat = (ms) => { tempo.current = ms; };
+      view.onCaption = setCaption;
       viewRef.current = view;
       setLandscape(real);
       setLoading(null);
       setReady((n) => n + 1);
     }, (e: unknown) => { if (on) { setLoading(null); setError(e instanceof Error ? e.message : String(e)); } });
-    return () => { on = false; if (v) closeView(v); viewRef.current = null; };
-  }, [sim.inputs, restart]);
+    return () => { on = false; if (v) closeView(v); viewRef.current = null; tempo.current = null; };
+  }, [sim.inputs, restart, setFilm, setCaption, tempo]);
 
   const { frame, engine, config, showTruth } = sim;
   const wind = frame?.weather ?? null;
@@ -75,9 +79,10 @@ export default function Sim3D({ labels, onLabels }: { labels: boolean; onLabels:
       ignitions: engine?.ignitions ?? [],
       disturbances: config.disturbances,
       showTruth,
-      spread: engine && frame ? { arrival: engine.w.fire.arrival, stay: engine.w.fire.burnMin, minute: frame.t_min, lines: builtAt(engine.w.dispatches, engine.w.fire.lines, frame.t_min) } : null,
+      spread: engine && frame ? { arrival: engine.w.fire.arrival, stay: engine.w.fire.stay(), wet: engine.w.drops.length ? engine.w.fire.outAt : null, minute: frame.t_min, lines: builtAt(engine.w.dispatches, engine.w.fire.lines, frame.t_min) } : null,
+      over: !!frame && frame.tick >= sim.maxTick,
     });
-  }, [frame, engine, config, showTruth, sim.version, ready]);
+  }, [frame, engine, config, showTruth, sim.version, sim.maxTick, ready]);
 
   useEffect(() => { viewRef.current?.setLabels(labels); }, [labels, ready]);
   // clicks on the ground and "show me this cell" from the panels
@@ -87,6 +92,9 @@ export default function Sim3D({ labels, onLabels }: { labels: boolean; onLabels:
   useEffect(() => { const v = viewRef.current; return v ? follow3D(v) : undefined; }, [ready]);
   const picking = sim.pickingFire || sim.pickingIgnition;
   useEffect(() => { viewRef.current?.mark?.(null, picking); }, [picking, ready]);
+  // the film camera: from the start of a run until somebody takes hold of the map; while a place is being picked it holds still
+  const filming = film && !!engine && !picking;
+  useEffect(() => { viewRef.current?.film(filming); if (!filming) setCaption(''); }, [filming, ready, setCaption]);
 
   return (
     <div ref={rootRef} className={`absolute inset-0 z-[5] ${loading === null ? 'bg-bg' : ''}`}>
@@ -101,9 +109,10 @@ export default function Sim3D({ labels, onLabels }: { labels: boolean; onLabels:
 
       {/* HUD sits in the part of the screen no panel covers */}
       <div ref={hudRef} className="absolute z-10 pointer-events-none [&>*]:pointer-events-auto [container-type:size]" style={{ inset: 'var(--free-inset, 0px)' }}>
-      <MapTools compact={compact} labels={labels} onLabels={onLabels}
+      <MapTools compact={compact} labels={labels} onLabels={onLabels} film={filming} onFilm={engine ? () => setFilm(!filming, true) : undefined}
         onOverview={() => viewRef.current?.resetView()} onTop={() => viewRef.current?.topView()}
         onFire={() => { if (!viewRef.current?.focusFire()) say(frame ? 'No fire burning at this step' : 'Run the simulation to see the fire'); }}
+        onAir={(frame ? frame.aircraft.length : config.policy.air) ? () => say(viewRef.current?.nextAircraft() ?? (frame ? NO_AIRCRAFT.idle : NO_AIRCRAFT.before)) : undefined}
         onAnimals={() => say(viewRef.current?.nextHerd() ?? (frame ? 'Turn on "Show simulation truth" to see the animals' : 'Run the simulation to see the animals'))} />
 
       {/* clock and compass */}
@@ -111,6 +120,7 @@ export default function Sim3D({ labels, onLabels }: { labels: boolean; onLabels:
       {wind && <WindChip ref={windRef} speed={wind.wind_speed_m_s} fromDeg={wind.wind_from_deg} className="top-[100px]" />}
 
       <MapNote text={note} />
+      {filming && caption && <FilmCaption text={caption} />}
 
       {/* legend; where the area is too low it would lie on the clock and the wind */}
       <div className={`absolute bottom-3 left-3 z-10 ${legend || !compact ? 'w-[250px]' : ''} max-w-[calc(100%-24px)] max-h-[calc(100%-24px)] overflow-auto scroll-thin rounded-md border border-line bg-s1/95 text-[12px] [@container(max-height:180px)]:hidden`} data-solid>
@@ -131,6 +141,12 @@ export default function Sim3D({ labels, onLabels }: { labels: boolean; onLabels:
             <Row color={C.amber} ring text={landscape ? 'Thermal camera on its mast' : 'Thermal camera'} />
             {landscape ? <Row color={C.red} ring text="Flame marker: fire alert (orange: potential, red: verified)" /> : <Row color={C.red} diamond text="Fire alert (orange: potential, red: verified)" />}
             <Row color={C.mist} ring text="Ground ring: wildlife anomaly being checked" />
+            {(frame ? frame.aircraft.length > 0 : !!config.policy.air) && (
+              <>
+                <Row color={C.blue} text="Dark blue ground and steam: put out by water from the air" />
+                <Row color={C.blue} ring text="Aircraft: they fly their real way to the reservoir, but fewer rounds than the run counts" />
+              </>
+            )}
             <p className="text-[11px] text-dim leading-snug mt-1">
               {landscape ? (
                 <>Real landscape, true to scale; the study area is {+((GRID.cols * GRID.cellMeters) / 1000).toFixed(1)} km across. The fire, animals, crews and cameras are simulated. Drag to move, right-drag to turn, scroll to zoom, click a marker to go there. {LANDSCAPE_SOURCES}.</>

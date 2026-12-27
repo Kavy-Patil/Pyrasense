@@ -130,7 +130,9 @@ Nilgiris, resampled, repainted, simplified or posed. The site shows the same cre
 
 Licence: https://creativecommons.org/licenses/by/4.0/. All of these were changed. The animals' proportions, coats and
 posture were adapted to the species and they were given new skeletons. Vehicles, people and buildings were simplified,
-repainted and posed. The two snakes were modelled for this project.
+repainted and posed. The two snakes were modelled for this project. So were the helicopter and the water plane, which are built
+in code (`frontend/src/nilgiris/render/aircraft.ts`): their size follows published measures of the Mi-17 and the Canadair CL-415,
+their shape is simplified and their paint is our own. No maker or air force is involved in this project.
 
 | Animal model | Author | Used for |
 |---|---|---|

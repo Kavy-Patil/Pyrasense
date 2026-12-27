@@ -24,7 +24,13 @@ export interface Policy {
    * large wind change (sim/replan.ts). Default 'none'.
    */
   replan?: ReplanMode;
+  /** Aircraft that may be called to a verified fire (sim/air.ts). Absent: none, as in engine 1.2. */
+  air?: AirPolicy;
 }
+
+/** How many aircraft of each kind are on call. */
+export interface AirPolicy { helicopters: number; water_planes: number }
+export type AircraftKind = 'helicopter' | 'water_plane';
 
 export type ReplanMode = 'none' | 'adaptive';
 
@@ -140,6 +146,8 @@ export interface SimConfig {
   seed: number;
   /** Scheduled disruptions (Wind Shift mission). */
   disruptions?: DisruptionSpec[];
+  /** Written for the real landscape, not for the demo map: its description says what happens there. */
+  real_land?: boolean;
 }
 
 export interface HerdDef {
@@ -294,6 +302,42 @@ export interface UnitView {
   front?: string | null;
 }
 
+/**
+ * base: not called yet; preparing: getting ready to take off; inbound: on the way, by way of the reservoir; working: water runs between
+ * reservoir and fire; watching: over the fire with nothing left to attack; waiting: too dark or too windy; refuel; leaving; home.
+ */
+export type AirPhase = 'base' | 'preparing' | 'inbound' | 'working' | 'watching' | 'waiting' | 'refuel' | 'leaving' | 'home';
+export interface AircraftView {
+  id: string;
+  name: string;
+  kind: AircraftKind;
+  phase: AirPhase;
+  /** where it is, in cells; the reservoirs lie far outside the study area */
+  row: number;
+  col: number;
+  /** the cell it attacks next */
+  target: [number, number] | null;
+  /** why it does not fly */
+  held: 'dark' | 'wind' | null;
+  drops: number;
+  litres: number;
+  /** minute it is over the fire next */
+  next_min: number | null;
+}
+
+/** One load of water. */
+export interface WaterDrop {
+  /** minutes since the run started; not a multiple of 10 */
+  t_min: number;
+  aircraft_id: string;
+  kind: AircraftKind;
+  row: number;
+  col: number;
+  litres: number;
+  /** cells this load finally put out */
+  out: number;
+}
+
 export interface CameraView {
   id: string;
   kind: Device['kind'];
@@ -326,6 +370,10 @@ export interface Frame {
   line_cells: number;
   herds: HerdView[];
   units: UnitView[];
+  /** empty when the run has no aircraft */
+  aircraft: AircraftView[];
+  /** loads of water dropped so far, their litres, and cells put out from the air */
+  air: { drops: number; litres: number; out_ha: number };
   cameras: CameraView[];
   anomalies: WildlifeAnomaly[];
   alerts: FireAlert[];
@@ -369,7 +417,12 @@ export type MetricKey =
   | 'units_reassigned'
   | 'replan_evaluations'
   | 'unit_busy_after_disruption_pct'
-  | 'fronts_planned_max';
+  | 'fronts_planned_max'
+  // Aircraft: null when the run had none
+  | 'air_first_drop_min'
+  | 'air_drops'
+  | 'air_water_l'
+  | 'air_put_out_ha';
 
 export type Metrics = Record<MetricKey, number | null>;
 

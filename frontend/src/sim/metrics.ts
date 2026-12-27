@@ -3,6 +3,7 @@
 // simulation truth (which herd was really fleeing) and exist only for evaluation.
 import { GRID } from '../config';
 import { N } from '../utils/spread';
+import { cellsOut } from './air';
 import type { Metrics, RunSummary } from './types';
 import { tMinOf, type World } from './world';
 
@@ -62,6 +63,10 @@ export function computeMetrics(w: World): RunSummary {
     monitoring_requests: w.requests.length,
     unreachable_requests: w.requests.filter((r) => r.status === 'unreachable' || r.status === 'timed_out').length,
     ...windShiftMetrics(w, end, finalArea, rel),
+    air_first_drop_min: rel(w.drops[0]?.t_min),
+    air_drops: w.aircraft.length ? w.drops.length : null,
+    air_water_l: w.aircraft.length ? w.drops.reduce((s, d) => s + d.litres, 0) : null,
+    air_put_out_ha: w.aircraft.length ? cellsOut(w, end) : null,
   };
   return {
     config_id: w.cfg.id, seed: w.seed, policy: w.policy, metrics,
@@ -95,7 +100,7 @@ function windShiftMetrics(w: World, end: number, finalArea: number, rel: (t: num
   };
 }
 
-export const METRIC_META: Record<keyof Metrics, { label: string; unit: 'min' | 'ha' | 'count' | '%'; better: 'lower' | 'higher' | null; truth?: boolean; windShift?: boolean }> = {
+export const METRIC_META: Record<keyof Metrics, { label: string; unit: 'min' | 'ha' | 'count' | '%' | 'L'; better: 'lower' | 'higher' | null; truth?: boolean; windShift?: boolean; air?: boolean }> = {
   first_wildlife_anomaly_min: { label: 'First wildlife anomaly', unit: 'min', better: 'lower' },
   first_true_anomaly_min: { label: 'First anomaly caused by fleeing animals', unit: 'min', better: 'lower', truth: true },
   first_camera_fire_sign_min: { label: 'First camera smoke sighting', unit: 'min', better: 'lower' },
@@ -125,4 +130,8 @@ export const METRIC_META: Record<keyof Metrics, { label: string; unit: 'min' | '
   replan_evaluations: { label: 'Forecasts run by the planner', unit: 'count', better: null, windShift: true },
   unit_busy_after_disruption_pct: { label: 'Unit time working after the disruption', unit: '%', better: null, windShift: true },
   fronts_planned_max: { label: 'Most fronts planned at once', unit: 'count', better: null, windShift: true },
+  air_first_drop_min: { label: 'First water from the air', unit: 'min', better: 'lower', air: true },
+  air_drops: { label: 'Water drops', unit: 'count', better: null, air: true },
+  air_water_l: { label: 'Water dropped', unit: 'L', better: null, air: true },
+  air_put_out_ha: { label: 'Put out from the air', unit: 'ha', better: null, air: true },
 };

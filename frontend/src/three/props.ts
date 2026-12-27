@@ -1,12 +1,15 @@
-// Cameras, firefighting units, people, alert and anomaly markers, place labels.
+// Cameras, firefighting units, aircraft, people, alert and anomaly markers, place labels.
 import * as THREE from 'three';
 import { CSS2DObject } from 'three/examples/jsm/renderers/CSS2DRenderer.js';
 import type { Asset, Device, UnitKind } from '../types';
-import type { CameraView, Disturbance, FireAlert, Ignition, UnitView } from '../sim/types';
+import { GRID } from '../config';
+import { airSpots } from '../components/maps/spots';
+import type { AircraftKind, AircraftView, CameraView, Disturbance, FireAlert, Ignition, UnitView } from '../sim/types';
 import type { WildlifeAnomaly } from '../types';
 import { flat, labelEl, smooth, toX, toZ, type HeightField } from './common';
-import { ALERT_STATE, PHASE } from '../modes/Simulation';
+import { airColor, airDoing, ALERT_STATE, PHASE } from '../modes/Simulation';
 import { C } from '../theme';
+import { Flights } from './flights';
 
 const mesh = (g: THREE.BufferGeometry, m: THREE.Material, p: [number, number, number], s: [number, number, number] = [1, 1, 1], r: [number, number, number] = [0, 0, 0], shadow = true) => {
   const o = new THREE.Mesh(g, m);
@@ -222,6 +225,70 @@ export class Units {
     const list = [...this.units.values()].filter((u) => u.view.phase !== 'standby' && u.view.phase !== 'cooldown');
     if (!list.length) return null;
     return new THREE.Vector3(list.reduce((s, u) => s + u.x, 0) / list.length, 0, list.reduce((s, u) => s + u.z, 0) / list.length);
+  }
+}
+
+// ---------------- aircraft ----------------
+
+/** Larger than life, like the vehicles. x: forwards. */
+function flyer(kind: AircraftKind) {
+  const g = new THREE.Group(), turning: THREE.Object3D[] = [], pale = flat('#cfcfc6', { rough: 0.5 }), red = flat('#d2481c'), dark = flat('#23272b'), yellow = flat('#e9b41f', { rough: 0.5 });
+  const water = new THREE.Mesh(new THREE.ConeGeometry(0.34, 1, 14, 1, true).translate(0, -0.5, 0), new THREE.MeshBasicMaterial({ color: C.blue, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide }));
+  const blades = (r: number, n: number) => { const b = new THREE.Group(); for (let i = 0; i < n; i++) { const a = mesh(BOX, dark, [0, 0, 0], [r * 2, 0.012, 0.045]); a.rotation.y = (i * Math.PI) / n; b.add(a); } turning.push(b); return b; };
+  if (kind === 'helicopter') {
+    g.add(mesh(SPH, pale, [0.05, 0, 0], [0.42, 0.17, 0.16]), mesh(BOX, pale, [-0.52, 0.05, 0], [0.62, 0.07, 0.06]), mesh(BOX, red, [-0.8, 0.14, 0], [0.12, 0.24, 0.03]), mesh(SPH, dark, [0.3, 0.03, 0], [0.16, 0.11, 0.13]), mesh(BOX, pale, [0, 0.17, 0], [0.34, 0.1, 0.16]));
+    const top = blades(0.72, 3);
+    top.position.set(0, 0.27, 0); g.add(top);
+    g.add(mesh(CYL, dark, [0, -0.42, 0], [0.008, 0.6, 0.008]), mesh(CYL, red, [0, -0.78, 0], [0.1, 0.16, 0.1]));
+    water.position.y = -0.85;
+  } else {
+    g.add(mesh(SPH, yellow, [0, 0, 0], [0.62, 0.15, 0.13]), mesh(BOX, yellow, [0.04, 0.15, 0], [0.24, 0.03, 1.7]), mesh(BOX, red, [0.04, 0.15, 0.76], [0.245, 0.035, 0.2]), mesh(BOX, red, [0.04, 0.15, -0.76], [0.245, 0.035, 0.2]), mesh(BOX, red, [-0.53, 0.24, 0], [0.16, 0.34, 0.03]), mesh(BOX, yellow, [-0.53, 0.26, 0], [0.13, 0.02, 0.6]), mesh(SPH, dark, [0.36, 0.07, 0], [0.13, 0.06, 0.1]));
+    for (const z of [-0.24, 0.24]) { g.add(mesh(SPH, yellow, [0.1, 0.18, z], [0.2, 0.06, 0.06])); const p = blades(0.13, 2), hub = new THREE.Group(); hub.rotation.z = -Math.PI / 2; hub.position.set(0.31, 0.18, z); hub.add(p); g.add(hub); }
+    water.position.y = -0.1;
+  }
+  water.visible = false; g.add(water);
+  return { g, turning, water };
+}
+
+export class Aircraft {
+  readonly group = new THREE.Group();
+  private all = new Map<string, ReturnType<typeof flyer> & { root: THREE.Group; lbl: { o: CSS2DObject; el: HTMLDivElement } }>();
+  private flights = new Flights(); private views: readonly AircraftView[] = []; private labels = true; private at = -1;
+  constructor(private hf: HeightField, still: boolean) { this.flights.still = still; }
+
+  sync(views: readonly AircraftView[], minute: number) {
+    this.views = views;
+    this.flights.set(views, minute, performance.now() / 1000);
+    for (const [id, a] of this.all) if (!views.some((v) => v.id === id)) { this.group.remove(a.root); this.all.delete(id); }
+  }
+  setLabels(v: boolean) { this.labels = v; }
+  /** The next place where water goes to, and what the aircraft there does. */
+  next(): { x: number; z: number; text: string } | null {
+    const list = airSpots(this.views, airDoing).filter((s) => s.row > -1 && s.col > -1 && s.row < GRID.rows && s.col < GRID.cols);
+    if (!list.length) return null;
+    const s = list[(this.at = (this.at + 1) % list.length)];
+    this.flights.bring(s.id);
+    return { x: toX(s.col), z: toZ(s.row), text: s.text };
+  }
+  update(dt: number, time: number) {
+    for (const f of this.flights.step(dt)) {
+      let a = this.all.get(f.v.id);
+      if (!a) {
+        const m = flyer(f.v.kind), root = new THREE.Group(), lbl = label('', C.blue, 0.75);
+        root.add(m.g, lbl.o); this.group.add(root);
+        a = { ...m, root, lbl }; this.all.set(f.v.id, a);
+      }
+      const x = toX(f.col), z = toZ(f.row), y = this.hf.atXZ(x, z) + 1.1 + f.height / 90;
+      a.root.visible = !f.away;
+      a.root.position.set(x, y, z);
+      a.g.rotation.set(f.bank, -f.yaw, -f.pitch, 'YZX');
+      for (const t of a.turning) t.rotation.y = time * 21;
+      a.water.visible = f.falls > 0.03;
+      if (a.water.visible) { const fall = y - this.hf.atXZ(x, z) + a.water.position.y; a.water.scale.set(1, Math.max(0.2, fall), 1); (a.water.material as THREE.MeshBasicMaterial).opacity = 0.6 * f.falls; }
+      a.lbl.el.textContent = `${f.v.name}, ${airDoing(f.v).toLowerCase()}`;
+      a.lbl.el.style.color = airColor(f.v);
+      a.lbl.o.visible = this.labels && !f.away;
+    }
   }
 }
 

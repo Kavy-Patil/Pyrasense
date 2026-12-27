@@ -149,6 +149,22 @@ async function main() {
   const cfgRow = rows(db, `SELECT disruptions FROM sim_configs WHERE id = 'CFG-WIND-SHIFT'`)[0];
   check(JSON.parse(String(cfgRow?.disruptions ?? '[]')).length === 1, 'the database scenario keeps its scheduled disruption');
 
+  // ---- 3b2. A run with aircraft: what they were, what they dropped, and the comparison with and without them ----
+  const { AIR_CHOICES, AIR_VARIANTS } = await import('./params');
+  const dry = scenarios.find((s) => s.id === 'dry-wind')!, ae = new Engine(inputs, { ...dry, policy: { ...dry.policy, air: AIR_CHOICES.both } });
+  ae.run();
+  const airSaved = await api.saveSimRun(runPayload(ae, { ...ae.w.cfg, id: configIdFor(dry, null) }, [], Date.now()));
+  const am = rows(db, `SELECT metric, value, unit FROM sim_metrics WHERE run_id = '${airSaved.run_id}' AND metric LIKE 'air_%' ORDER BY metric`);
+  check(am.map((r) => `${r.metric} ${r.unit}`).join() === 'air_drops count,air_first_drop_min min,air_put_out_ha ha,air_water_l L' && am.find((r) => r.metric === 'air_water_l')!.value === ae.w.drops.reduce((s, d) => s + d.litres, 0),
+    `aircraft results stored with their units: ${am.map((r) => `${r.metric}=${r.value} ${r.unit}`).join(', ')}`);
+  const ap = rows(db, `SELECT policy, engine_version FROM sim_runs WHERE id = '${airSaved.run_id}'`)[0], ak = rows(db, `SELECT kind, COUNT(*) AS n FROM sim_events WHERE run_id = '${airSaved.run_id}' AND kind LIKE 'air_%' GROUP BY kind`);
+  check(JSON.stringify(JSON.parse(String(ap.policy)).air) === JSON.stringify(AIR_CHOICES.both) && ap.engine_version === '1.3' && ak.some((r) => r.kind === 'air_called') && ak.some((r) => r.kind === 'air_drop'),
+    `and the run says which aircraft it had, and when they came and dropped (${ak.map((r) => `${r.n} ${r.kind}`).join(', ')})`);
+  const airCmp = await runComparison(inputs, dry, AIR_VARIANTS.map((v) => ({ name: v.name, short: v.short, policy: { ...dry.policy, air: v.air === 'none' ? undefined : AIR_CHOICES[v.air] } })), [1, 2]);
+  const airCs = await api.saveSimComparison(comparisonPayload({ ...dry, id: configIdFor(dry, null) }, airCmp!));
+  const none = rows(db, `SELECT r.policy, m.value FROM sim_comparison_runs x JOIN sim_runs r ON r.id = x.run_id JOIN sim_metrics m ON m.run_id = r.id AND m.metric = 'air_water_l' WHERE x.comparison_id = '${airCs.comparison_id}' AND x.variant_name = '${AIR_VARIANTS[0].name}'`);
+  check(airCs.runs === 6 && none.length === 2 && none.every((r) => r.value === null && !('air' in JSON.parse(String(r.policy)))), 'crews with and without aircraft are saved as one comparison; the runs without them say so');
+
   // ---- 3c. The online version (npm run build:online): the same contents inside the build, runs kept in the browser ----
   const { snapshot, siteUrl } = await import('../../server/online.mjs');
   const shipped = server.openDb(pristine, { readOnly: true });

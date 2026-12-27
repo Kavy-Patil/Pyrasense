@@ -1,6 +1,6 @@
 // Where the simulation's cells lie on the real landscape of the Nilgiris, and what stands there: parked vehicles, crews at
 // their line, houses, camera traps, herds. Pure functions without a scene; placetest.ts checks them in Node.
-import { roll, trunksNear } from '../nilgiris/planting';
+import { PLANTS, plantsIn, roll, STRIDE, trunksNear, type PlantId } from '../nilgiris/planting';
 import type { Region } from '../nilgiris/region';
 import type { Strip, Study } from '../nilgiris/render/burn';
 import { SPECIES, type Look, type Species } from '../nilgiris/species';
@@ -26,6 +26,60 @@ export function stripOf(s: Study, l: BuiltLine, wide = 5): Strip {
   return { ax: x - e * k, az: z - d * k, bx: x + e * k, bz: z + d * k, wide };
 }
 
+/** Where a vehicle stands at its fire line: beside the middle, on the side the fire reaches last (1 or -1), next to the n that are there already. A dozer at work is at the end of it. */
+export function besideLine(s: Study, l: BuiltLine, n: number, side: number, atEnd = false): { x: number; z: number; yaw: number } {
+  const [e, d] = along(l.axis_deg), x = xOf(s, l.target[1]), z = zOf(s, l.target[0]), half = l.half * s.cell, yaw = Math.atan2(d, e), off = 13 + n * 5, shift = (n - 1) * 13 + 4;
+  return atEnd ? { x: x + e * (half + 6), z: z + d * (half + 6), yaw } : { x: x - d * off * side + e * shift, z: z + e * off * side + d * shift, yaw: yaw + 0.12 };
+}
+
+// ------------------------------------------------------------------ places to look from
+
+/** Height and half the width of the trees at size 1, metres, as their models have them. */
+export const TREE_SHAPE: Partial<Record<PlantId, readonly [number, number]>> = {
+  shola_a: [12, 6], shola_b: [9.7, 5.8], shola_c: [13.3, 6.2], evergreen_a: [28.8, 9.2], evergreen_b: [25.2, 8.2], gum_a: [38.3, 7], gum_b: [32.4, 7], wattle: [10.2, 4.8], pine: [19.9, 4.4], moist_a: [19.5, 8.8],
+  moist_b: [17, 7.7], teak_a: [14.1, 6], teak_b: [11.9, 5.2], acacia_a: [7.3, 5.1], acacia_b: [5.9, 4.6], silver: [16.4, 4.1], rhodo: [6.8, 4.5], bare: [9.9, 4.5], bamboo: [10.2, 6.6],
+};
+const SHAPES = PLANTS.map((p) => TREE_SHAPE[p] ?? [0, 0]);
+
+/**
+ * From where a camera `dist` metres away sees something on the ground: a direction and a tilt at which hardly any crown and no hill
+ * stands in between, close to the direction `want`, also while the view turns by `turn` radians. Trees on cleared ground (bare) are
+ * gone. half: half the width of the thing. null: it cannot be seen from any side.
+ */
+export function lookout(region: Region, bare: readonly Strip[], x: number, z: number, dist: number, half: number, want: number, turn = 0): { yaw: number; pitch: number; free: number } | null {
+  const r = dist + 10, P = plantsIn(region, 'trees', x - r, z - r, r * 2), y0 = region.height(x, z) + 1.6, T: number[] = [];
+  for (let o = 0; o < P.length; o += STRIDE) {
+    const px = P[o], pz = P[o + 2], [top, wide] = SHAPES[P[o + 5]], s = P[o + 3];
+    if (Math.hypot(px - x, pz - z) > r) continue;
+    if (bare.some((b) => { const dx = b.bx - b.ax, dz = b.bz - b.az, k = Math.min(1, Math.max(0, ((px - b.ax) * dx + (pz - b.az) * dz) / Math.max(0.001, dx * dx + dz * dz))); return Math.hypot(px - b.ax - dx * k, pz - b.az - dz * k) < b.wide; })) continue;
+    // a crown as an egg: middle, half its height, half its width
+    T.push(px, P[o + 1] + top * s * 0.66, pz, top * s * 0.36, wide * s * 0.92);
+  }
+  let best: { yaw: number; pitch: number; free: number } | null = null, least = Infinity;
+  for (let i = 0; i < 24; i++) for (const pitch of [0.4, 0.55, 0.72, 0.9, 1.05]) {
+    const yaw = want + (i / 24) * Math.PI * 2, cp = Math.cos(pitch), sp = Math.sin(pitch);
+    let shut = 0;
+    for (const k of [0, 0.5, 1]) {
+      const a = yaw + turn * k, fx = Math.sin(a) * cp, fz = -Math.cos(a) * cp;
+      // from the thing (its middle and both ends) up to the eye
+      for (const side of [-1, 0, 1]) {
+        const qx = x + Math.cos(a) * half * side, qz = z + Math.sin(a) * half * side;
+        let hit = false;
+        for (let o = 0; o < T.length && !hit; o += 5) {
+          // the line of sight in a space in which the crown is a ball of radius 1
+          const w = T[o + 4], h = T[o + 3], cx = (qx - T[o]) / w, cy = (y0 - T[o + 1]) / h, cz = (qz - T[o + 2]) / w, ux = -fx / w, uy = sp / h, uz = -fz / w, uu = ux * ux + uy * uy + uz * uz, m = Math.min(dist, Math.max(0, -(cx * ux + cy * uy + cz * uz) / uu));
+          hit = (cx + ux * m) ** 2 + (cy + uy * m) ** 2 + (cz + uz * m) ** 2 < 0.8;
+        }
+        for (let q = 1; q < 6 && !hit; q++) { const m = (dist * q) / 6; hit = region.height(qx - fx * m, qz - fz * m) > y0 + sp * m; }
+        if (hit) shut++;
+      }
+    }
+    const off = Math.min(i, 24 - i) / 12, cost = shut * 1.4 + (pitch - 0.4) * 2.2 + off * 0.9;
+    if (cost < least) { least = cost; best = { yaw, pitch, free: 1 - shut / 9 }; }
+  }
+  return best && best.free > 0.6 ? best : null;
+}
+
 // ------------------------------------------------------------------ places to stand
 
 /** Free space for something `r` metres wide near a point: dry, not steep, and as few trunks as possible. */
@@ -38,6 +92,25 @@ export function parking(region: Region, x: number, z: number, r: number, reach =
     if (cost < least) { least = cost; best = { x: px, z: pz }; }
   }
   return best;
+}
+
+/** Landing places beside a lake, the best first: open, gentle, dry ground close to the water, well apart from each other. */
+export function landings(region: Region, x: number, z: number, n: number, reach = 900): { x: number; z: number }[] {
+  const all: { x: number; z: number; cost: number }[] = [];
+  for (let i = 0; i < 1400; i++) {
+    const d = reach * Math.sqrt(i / 1400), a = i * 2.39996, px = x + Math.cos(a) * d, pz = z + Math.sin(a) * d, wet = region.shoreAt(px, pz);
+    if (wet > -17 || wet < -70) continue;
+    let steep = 0;
+    for (let k = 0; k < 6; k++) { const g = region.base(px + Math.cos(k * 1.047) * 9, pz + Math.sin(k * 1.047) * 9); steep = Math.max(steep, Math.hypot(g.dx, g.dz)); }
+    if (steep > 0.3) continue;
+    const T = trunksNear(region, px, pz, 15);
+    let trees = 0;
+    for (let k = 0; k < T.length; k += 3) if (Math.hypot(T[k] - px, T[k + 1] - pz) < 13 + T[k + 2]) trees++;
+    all.push({ x: px, z: pz, cost: trees * 3 + steep * 12 + d * 0.004 - wet * 0.02 });
+  }
+  const out: { x: number; z: number }[] = [];
+  for (const p of all.sort((a, b) => a.cost - b.cost)) { if (out.length >= n) break; if (out.every((o) => Math.hypot(o.x - p.x, o.z - p.z) > 38)) out.push({ x: p.x, z: p.z }); }
+  return out;
 }
 
 export interface Hamlet { x: number; z: number; /** metres of cleared ground round the middle */ yard: number; houses: { x: number; z: number; yaw: number }[] }
@@ -74,6 +147,16 @@ export function trapPlace(region: Region, x: number, z: number): { x: number; z:
 }
 
 // ------------------------------------------------------------------ herds
+
+/**
+ * A herd on its way from one step of the simulation to the next. A run plays ten minutes in a second or two, so it glides along as a
+ * whole. `watched`: the film camera is close to it. Then the animals walk, or run if they flee, as real ones do, and the herd is a
+ * little behind its place in the simulation until the camera has gone.
+ */
+export function herdWalk(p: { x: number; z: number }, to: { x: number; z: number }, dt: number, watched: boolean, flees: boolean): { x: number; z: number } {
+  const dx = to.x - p.x, dz = to.z - p.z, d = Math.hypot(dx, dz), go = Math.min(d * (1 - Math.exp(-2.2 * dt)), watched ? (flees ? 7 : 1.3) * dt : Infinity), k = d > 0 ? go / d : 0;
+  return { x: p.x + dx * k, z: p.z + dz * k };
+}
 
 export interface Flock { id: string; sp: Species; animals: { look: Look; size: number; seed: number }[] }
 const plain = (s: string) => s.toLowerCase().replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim();

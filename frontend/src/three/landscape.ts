@@ -7,25 +7,30 @@
 import * as THREE from 'three';
 import { freeInsets, onFreeInsets, solidBoxes } from '../command/freeArea';
 import { GRID } from '../config';
-import { ALERT_STATE, HERD_STATE, PHASE } from '../modes/Simulation';
-import { roll } from '../nilgiris/planting';
+import { airSpots } from '../components/maps/spots';
+import { airColor, airDoing, ALERT_STATE, HERD_STATE, PHASE } from '../modes/Simulation';
+import { roll, trunksNear } from '../nilgiris/planting';
 import { Actors } from '../nilgiris/render/actors';
+import { buildPart, LINE, MOUNT, type Part } from '../nilgiris/render/aircraft';
 import { Blaze } from '../nilgiris/render/blaze';
 import type { Strip, Study } from '../nilgiris/render/burn';
 import { picture } from '../nilgiris/render/frame';
 import { Lines, type Line } from '../nilgiris/render/lines';
 import { Orbit, type View } from '../nilgiris/render/orbit';
 import { Pins, type Icon, type Pin } from '../nilgiris/render/pins';
+import { Spray } from '../nilgiris/render/spray';
 import { Things } from '../nilgiris/render/things';
 import { World, type Quality } from '../nilgiris/render/world';
 import { SPECIES } from '../nilgiris/species';
 import { newBody } from '../nilgiris/wildlife';
-import { HERDS } from '../sim/params';
-import type { CameraView, Disturbance, FireAlert, HerdView, Ignition, TickWeather, UnitView } from '../sim/types';
+import { HERDS, PARAMS } from '../sim/params';
+import type { AircraftView, CameraView, Disturbance, FireAlert, Frame, HerdView, Ignition, TickWeather, UnitView } from '../sim/types';
 import { shortSpecies, type SimInputs } from '../sim/world';
 import { C, STATE } from '../theme';
 import type { UnitKind, WildlifeAnomaly } from '../types';
-import { along, flock, hamlets, mismatch, parking, stray, stripOf, studyAt, trapPlace, xOf, zOf, type BuiltLine, type Flock, type Hamlet } from './place';
+import { Film } from './film';
+import { Flights, lakeOf, type Flight } from './flights';
+import { along, besideLine, flock, hamlets, herdWalk, landings, lookout, mismatch, parking, stray, stripOf, studyAt, trapPlace, xOf, zOf, type BuiltLine, type Flock, type Hamlet } from './place';
 import type { GroundLabel, GroundLine, MapHerd, MapViewState, SpreadTimes, View3D, ViewState } from './scene3d';
 
 export const NILGIRIS = `${import.meta.env.BASE_URL}nilgiris/`;
@@ -42,8 +47,11 @@ const SHIRTS: [number, number, number, number][] = [[1, 1, 1, 1], [0.62, 0.74, 0
 
 type U = UnitView & { label?: string; color?: string };
 type H = HerdView | MapHerd;
-interface UnitNow { v: U; x: number; z: number; tx: number; tz: number; yaw: number; set: boolean; crew: number }
+/** x, z: on its way between two steps; px, pz: where its vehicle is drawn, beside its line or on open ground. */
+interface UnitNow { v: U; x: number; z: number; tx: number; tz: number; px: number; pz: number; yaw: number; set: boolean; crew: number }
 interface HerdNow { v: H; f: Flock; x: number; z: number; tx: number; tz: number; vx: number; vz: number; heading: number; set: boolean; no: number }
+/** What the picture remembers of an aircraft: its height above the sea, smoothed, and the swing of its bucket. */
+interface Hover { y: number; sx: number; sz: number; px: number; pz: number; poured: number }
 interface Trap { x: number; z: number; yaw: number; post: boolean; y: number }
 
 export class Landscape implements View3D {
@@ -51,8 +59,11 @@ export class Landscape implements View3D {
   onClock: ((label: string) => void) | null = null;
   onContextLost: (() => void) | null = null;
   onCell: ((row: number, col: number) => void) | null = null;
+  onFilm: ((on: boolean) => void) | null = null;
+  onBeat: ((ms: number | null) => void) | null = null;
+  onCaption: ((text: string) => void) | null = null;
 
-  private world: World; private orbit!: Orbit; private actors!: Actors; private blaze!: Blaze; private things!: Things; private lines!: Lines; private pins: Pins;
+  private world: World; private orbit!: Orbit; private actors!: Actors; private blaze!: Blaze; private things!: Things; private lines!: Lines; private spray!: Spray; private pins: Pins;
   private canvas: HTMLCanvasElement; private flat: HTMLCanvasElement; private study: Study;
   private raf = 0; private last = 0; private real = 0; private gone = false; private touched = false; private cut = true;
   private watch: ResizeObserver; private offFree: () => void; private off: (() => void)[] = [];
@@ -71,11 +82,21 @@ export class Landscape implements View3D {
   private starts: Ignition[] = []; private people: Disturbance[] = [];
   private words: GroundLabel[] = []; private drawnLines: GroundLine[] = []; private linesKey = ''; private overlayKey = '-';
   private cell: [number, number] | null = null; private picking = false;
-  private herdAt = -1; private herdNo = 0; private fireAt = -1; private looks = 0;
+  private herdAt = -1; private herdNo = 0; private fireAt = -1; private airAt = -1; private looks = 0;
+  private flights = new Flights(); private aircraft: readonly AircraftView[] = []; private hover = new Map<string, Hover>(); private shores: { x: number; z: number }[] | null = null;
+  /** the aircraft of this picture: where they are over the land */
+  private sky: { f: Flight; h: Hover; x: number; y: number; z: number; ground: number; vx: number; vz: number }[] = [];
+  // the film camera: is it at work, who directs it, and what it has been told
+  private filming = false; private director = new Film(); private fresh = true; private touchedFire = false; private over = false; private said = ''; private beat = 0;
+  private ignitions: Ignition[] = []; private frame: Frame | null = null; private startUtc = '';
+  /** ground that water has put out: cell, place and minute, the first one first; which cells these are, and how much of them the ground shows */
+  private wet: { k: number; x: number; z: number; at: number }[] = []; private wetOf = ''; private wetKey = '';
   // places that never change are worked out once
   private spots = new Map<string, { x: number; z: number }>(); private traps = new Map<string, Trap>(); private villages: Hamlet[] = [];
   private posts: { x: number; z: number }[] = []; private rest: { x: number; z: number; yaw: number }[] = [];
   readonly terrain: SimInputs['terrain'];
+  /** ground without trees: fire lines and places where something stands */
+  private bare: Strip[] = [];
   private body = newBody(); private v = new THREE.Vector3(); private m = new THREE.Matrix4();
 
   private constructor(private host: HTMLElement, private inputs: SimInputs) {
@@ -112,18 +133,21 @@ export class Landscape implements View3D {
     this.things.shape('post', new THREE.CylinderGeometry(0.05, 0.06, 1.15, 10).translate(0, 0.5, 0), [0.17, 0.115, 0.07]);
     this.blaze = new Blaze(w.frame, R, w.burn!, w.terrain.shared, { base: NILGIRIS, puffs: w.quality === 'low' ? 500 : w.quality === 'medium' ? 1000 : 1600 });
     this.lines = new Lines(w.frame, R);
+    this.spray = new Spray(w.frame);
+    for (const p of ['heli', 'rotor', 'tailrotor', 'bucket', 'boat', 'prop'] as Part[]) this.things.shape(p, buildPart(p), null);
+    this.flights.still = this.still;
     await this.blaze.load(w.r);
     if (!wanted() || this.gone || w.lost) throw new Error('closed');
-    w.scene.add(this.blaze.scene, this.things.scene, this.lines.scene); w.casters.add(this.things.casters);
+    w.scene.add(this.blaze.scene, this.things.scene, this.lines.scene, this.spray.scene); w.casters.add(this.things.casters);
     this.furnish();
     this.orbit = new Orbit(this.canvas, (x, z) => R.height(x, z), { x: S.x + (S.cols * S.cell) / 2, z: S.z + (S.rows * S.cell) / 2, dist: 9000, yaw: 0.25, pitch: 0.72 });
-    const o = this.orbit, edge = 900;
-    o.still = this.still; o.fov = w.cam.fov; o.far = 17000; o.bounds = [S.x - edge, S.z - edge, S.x + S.cols * S.cell + edge, S.z + S.rows * S.cell + edge];
+    const o = this.orbit;
+    o.still = this.still; o.fov = w.cam.fov; o.far = 17000; this.roam(false);
     o.ray = (x, y, out) => w.ray(x, y, out);
-    o.onGrab = () => { this.touched = true; };
+    o.onGrab = () => { this.touched = true; this.stopFilm(); };
     o.onTap = (x, y, touch) => {
       const p = this.picking ? null : this.pins.hit(x, y, touch ? 12 : 4);
-      if (p) { this.touched = true; o.fly({ x: p.x, z: p.z, dist: p.stop ?? 700, pitch: 0.42 }); return; }
+      if (p) { this.touched = true; this.stopFilm(); o.fly({ x: p.x, z: p.z, dist: p.stop ?? 700, pitch: 0.42 }); return; }
       const g = o.cast(x / this.canvas.clientWidth, y / this.canvas.clientHeight), row = g ? Math.floor((g.z - S.z) / S.cell) : -1, col = g ? Math.floor((g.x - S.x) / S.cell) : -1;
       if (row >= 0 && col >= 0 && row < S.rows && col < S.cols) this.onCell?.(row, col);
     };
@@ -142,7 +166,8 @@ export class Landscape implements View3D {
     cancelAnimationFrame(this.raf);
     this.watch.disconnect();
     this.canvas.remove(); this.flat.remove();
-    this.onCompass = this.onClock = this.onContextLost = this.onCell = null;
+    this.onCompass = this.onClock = this.onContextLost = this.onCell = this.onFilm = this.onBeat = this.onCaption = null;
+    this.film(false);
   }
   /** Puts it into another page. The camera stays where it was. */
   attach(host: HTMLElement, inputs: SimInputs) {
@@ -178,8 +203,13 @@ export class Landscape implements View3D {
   update(s: ViewState) {
     const f = s.frame, first = !this.live;
     this.live = true;
-    if (first) { this.world.burn!.setData(null); this.overlayKey = '-'; }
+    if (first) { this.world.burn!.setData(null); this.overlayKey = '-'; this.wetKey = ''; }
+    if (!f || f.t_min < this.goal) { this.director = new Film(); this.fresh = true; this.touchedFire = false; }
+    this.over = !!s.over; this.ignitions = s.ignitions; this.frame = f; this.startUtc = new Date(Date.parse(s.utc) - (f?.t_min ?? 0) * 60_000).toISOString();
     this.follow(s.spread ?? null, Date.parse(s.utc));
+    this.aircraft = f?.aircraft ?? [];
+    this.flights.set(this.aircraft, f?.t_min ?? 0, performance.now() / 1000);
+    this.soak(s.spread?.wet ?? null, f?.t_min ?? 0);
     this.weather = f?.weather ?? null;
     this.setUnits(f?.units ?? []);
     // until a run starts the herds graze at home
@@ -194,7 +224,8 @@ export class Landscape implements View3D {
   }
 
   showMap(s: MapViewState) {
-    this.live = false;
+    this.film(false);
+    this.live = false; this.aircraft = []; this.flights.set([], 0, 0); this.wet = []; this.wetOf = ''; this.wetKey = '';
     if (s.overlayKey !== this.overlayKey) { this.overlayKey = s.overlayKey; this.world.burn!.setData(s.overlay); }
     this.follow(s.spread ?? null, Date.parse(s.utc));
     this.weather = s.weather;
@@ -208,8 +239,30 @@ export class Landscape implements View3D {
   mark(cell: [number, number] | null, picking: boolean) { this.cell = cell; this.picking = picking; }
   /** Flies to a cell. reach: cells across that should be in the picture; a narrow picture needs more distance. */
   goTo(row: number, col: number, reach = 2.2) {
-    this.touched = true;
+    this.stopFilm(); this.touched = true; this.roam(false);
     this.orbit.fly({ x: xOf(this.study, col), z: zOf(this.study, row), dist: Math.min(9000, (reach * this.study.cell * 1.8 + 220) * Math.max(1, 0.9 / (this.world.cam.aspect * this.room.x))), pitch: 0.5 });
+  }
+
+  /** Takes over which ground water has put out, and when: there it steams for some time. */
+  private soak(out: ArrayLike<number> | null, minute: number) {
+    const S = this.study;
+    this.wet = [];
+    if (out) for (let k = 0; k < out.length; k++) if (out[k] <= minute) this.wet.push({ k, x: xOf(S, k % S.cols), z: zOf(S, Math.floor(k / S.cols)), at: out[k] });
+    this.wet.sort((a, b) => a.at - b.at);
+    const of = this.wet.map((w) => w.k).join();
+    if (of !== this.wetOf) { this.wetOf = of; this.wetKey = ''; }
+  }
+  /** Tints that ground as the clock of the picture gets there, within three minutes of the run. */
+  private tint() {
+    const S = this.study, much = (at: number) => Math.round(8 * Math.min(1, Math.max(0, (this.shown - at) / 3)));
+    let all = 0;
+    for (const w of this.wet) all += much(w.at);
+    if (`${all}` === this.wetKey) return;
+    this.wetKey = `${all}`;
+    if (!all) { this.world.burn!.setData(null); return; }
+    const d = new Float32Array(S.rows * S.cols * 4);
+    for (const w of this.wet) d[w.k * 4 + 3] = much(w.at) / 8;
+    this.world.burn!.setData(d, true);
   }
 
   /** Takes over the fire. While the simulation plays, the picture glides from step to step instead of jumping. */
@@ -219,10 +272,10 @@ export class Landscape implements View3D {
     B.setFire(s ? s.arrival : null, s ? s.stay : []);
     const minute = s?.minute ?? 0;
     if (!s || !had || minute < before || minute - before > 25) {
-      if (!s || !had || minute < before - 0.01 || minute - before > 90) this.blaze.clear();
+      if (!s || !had || minute < before - 0.01 || minute - before > 90) { this.blaze.clear(); this.spray.clear(); this.hover.clear(); }
       this.shown = this.goal = minute; this.pace = 0;
     } else if (minute > before) {
-      const secs = Math.min(1.2, Math.max(0.05, (now - this.told) / 1000));
+      const secs = Math.min(2.4, Math.max(0.05, (now - this.told) / 1000));
       this.goal = minute; this.pace = (minute - this.shown) / secs;
     }
     if (minute !== before || !had) this.told = now;
@@ -234,9 +287,9 @@ export class Landscape implements View3D {
       if (v.phase === 'unavailable' && !v.failed) continue; // a failed unit stays where it broke down
       seen.add(v.id);
       let u = this.units.get(v.id);
-      if (!u) { const row = this.inputs.units.find((x) => x.id === v.id), n = /(\d+)/.exec(row?.capacity ?? ''); u = { v, x: 0, z: 0, tx: 0, tz: 0, yaw: roll(v.id.length, v.id.charCodeAt(0), 403) * 6, set: false, crew: v.kind === 'hand_crew' ? Math.min(12, Math.max(4, +(n?.[1] ?? 8))) : 3 }; this.units.set(v.id, u); }
+      if (!u) { const row = this.inputs.units.find((x) => x.id === v.id), n = /(\d+)/.exec(row?.capacity ?? ''); u = { v, x: 0, z: 0, tx: 0, tz: 0, px: 0, pz: 0, yaw: roll(v.id.length, v.id.charCodeAt(0), 403) * 6, set: false, crew: v.kind === 'hand_crew' ? Math.min(12, Math.max(4, +(n?.[1] ?? 8))) : 3 }; this.units.set(v.id, u); }
       u.v = v; u.tx = xOf(S, v.col); u.tz = zOf(S, v.row);
-      if (!u.set || Math.hypot(u.tx - u.x, u.tz - u.z) > 3500) { u.x = u.tx; u.z = u.tz; u.set = true; }
+      if (!u.set || Math.hypot(u.tx - u.x, u.tz - u.z) > 3500) { u.x = u.px = u.tx; u.z = u.pz = u.tz; u.set = true; }
     }
     for (const id of this.units.keys()) if (!seen.has(id)) this.units.delete(id);
   }
@@ -247,7 +300,7 @@ export class Landscape implements View3D {
       let h = this.herds.get(v.id);
       if (!h || h.v.species !== v.species || h.f.animals.length !== Math.max(1, Math.round(v.group_size))) { h = { v, f: flock(v.id, v.species, v.group_size), x: 0, z: 0, tx: 0, tz: 0, vx: 0, vz: 0, heading: 0, set: false, no: this.herdNo++ }; this.herds.set(v.id, h); }
       h.v = v; h.tx = xOf(S, v.col); h.tz = zOf(S, v.row);
-      if (!h.set || Math.hypot(h.tx - h.x, h.tz - h.z) > 1500) { h.x = h.tx; h.z = h.tz; h.vx = h.vz = 0; h.heading = (v.heading_deg - 90) * DEG; h.set = true; }
+      if (!h.set || (Math.hypot(h.tx - h.x, h.tz - h.z) > 1500 && !this.watches(v.id))) { h.x = h.tx; h.z = h.tz; h.vx = h.vz = 0; h.heading = (v.heading_deg - 90) * DEG; h.set = true; }
     }
     for (const id of this.herds.keys()) if (!seen.has(id)) this.herds.delete(id);
   }
@@ -261,19 +314,21 @@ export class Landscape implements View3D {
     return { x: S.x + w / 2, z: S.z + h / 2 + (pitch > 1 ? 0 : h * 0.03), dist, yaw, pitch };
   }
   resetView(animate = true) {
+    this.stopFilm();
     const v = this.overview(0.72, 0.25), o = this.orbit;
-    this.touched = false;
+    this.touched = false; this.roam(false);
     if (animate) o.fly(v); else { o.now = { ...v }; o.want = { ...v }; this.cut = true; }
   }
-  topView() { this.touched = true; this.orbit.fly(this.overview(1.5, 0)); }
+  topView() { this.stopFilm(); this.touched = true; this.orbit.fly(this.overview(1.5, 0)); }
   focusFire(): boolean {
+    this.stopFilm();
     const fires = this.blaze.fires();
     // every click goes to the next fire
     let at: { x: number; z: number; reach: number } | null = fires.length ? fires[++this.fireAt % fires.length] : null;
     if (!at) { const busy = [...this.units.values()].filter((u) => u.v.phase !== 'standby' && u.v.phase !== 'cooldown'); if (busy.length) at = { x: busy.reduce((s, u) => s + u.x, 0) / busy.length, z: busy.reduce((s, u) => s + u.z, 0) / busy.length, reach: 200 }; }
     if (!at) return false;
     const wind = this.blows();
-    this.touched = true;
+    this.touched = true; this.roam(false);
     // from upwind, so that the smoke drifts away from the camera
     this.orbit.fly({ x: at.x, z: at.z, dist: Math.min(2600, Math.max(340, at.reach * 1.8 + 220)), pitch: 0.34, ...(Math.hypot(wind.x, wind.z) > 0.3 ? { yaw: Math.atan2(wind.x, -wind.z) + 0.35 } : {}) });
     return true;
@@ -281,11 +336,69 @@ export class Landscape implements View3D {
   nextHerd(): string | null {
     const all = [...this.herds.values()];
     if (!all.length || !this.showHerds) return null;
+    this.stopFilm();
     this.herdAt = (this.herdAt + 1) % all.length;
     const h = all[this.herdAt], sun = this.world.frame.u.uSun.value as THREE.Vector3;
-    this.touched = true;
+    this.touched = true; this.roam(false);
     this.orbit.fly({ x: h.x, z: h.z, dist: 9 + h.f.sp.spread * 1.7, pitch: 0.17, yaw: Math.atan2(-sun.x, sun.z) + 0.75 });
     return `${h.v.id}, ${h.v.species}`;
+  }
+
+  /** far: the camera may leave the study area, for the reservoirs. */
+  private roam(far: boolean) {
+    const S = this.study, edge = 900;
+    this.orbit.bounds = far ? [-45200, -29900, 45200, 29900] : [S.x - edge, S.z - edge, S.x + S.cols * S.cell + edge, S.z + S.rows * S.cell + edge];
+  }
+  nextAircraft(): string | null {
+    const all = airSpots(this.aircraft, airDoing);
+    if (!all.length) return null;
+    this.stopFilm();
+    const a = all[(this.airAt = (this.airAt + 1) % all.length)], S = this.study, x = xOf(S, a.col), z = zOf(S, a.row), v = this.aircraft.find((q) => q.id === a.id)!, wind = this.blows();
+    this.touched = true;
+    if (!v.target && v.phase !== 'watching') {
+      // it waits at its reservoir: seen from over the water, where no tree is in the way
+      const s = this.shore(v), W = this.world.region, e = 24, dx = W.shoreAt(s.x + e, s.z) - W.shoreAt(s.x - e, s.z), dz = W.shoreAt(s.x, s.z + e) - W.shoreAt(s.x, s.z - e);
+      this.roam(true);
+      this.orbit.fly({ x: s.x, z: s.z, dist: v.kind === 'helicopter' ? 75 : 130, pitch: 0.16, ...(v.kind === 'helicopter' ? { yaw: Math.atan2(-dx, dz) } : {}) });
+      return a.text;
+    }
+    // across the way it comes in, from the side the smoke drifts away from
+    const L = this.onLand(lakeOf(v.kind)), dx = x - L.x, dz = z - L.z, d = Math.hypot(dx, dz) || 1, side = (-dz * wind.x + dx * wind.z) / d >= 0 ? 1 : -1;
+    const at = this.flights.bring(a.id), p = at ? this.onLand(at) : { x, z }, yaw = Math.atan2((-dz / d) * side, -(dx / d) * side);
+    this.roam(false);
+    // it aims a little beyond the place, so that what hangs in the air before it stands in the middle of the picture
+    this.orbit.fly({ x: p.x + Math.sin(yaw) * 95, z: p.z - Math.cos(yaw) * 95, dist: 330, pitch: 0.34, yaw });
+    return a.text;
+  }
+
+  /** The film camera: on, it goes to the fire by itself and films the run (film.ts). Off, the camera stays where it is. */
+  film(on: boolean) {
+    if (on === this.filming) return;
+    this.filming = on;
+    if (on) { this.touched = true; this.fresh = true; this.roam(true); this.said = ''; this.beat = 0; } else { this.orbit?.release(); this.roam(false); this.onBeat?.(null); this.onCaption?.(''); }
+  }
+  /** Somebody else takes the camera: a hand on the map, or a button that goes somewhere. */
+  private stopFilm() { if (!this.filming) return; this.film(false); this.onFilm?.(false); }
+  /** Tells the director what there is, and gives the camera to it. */
+  private direct(dt: number) {
+    const o = this.orbit, S = this.study, D = this.director, sp = this.spread;
+    if (!sp || !this.frame) return;
+    const scene = D.see({
+      frame: this.frame, minute: this.shown, over: this.over, truth: this.showHerds, ignitions: this.ignitions, startUtc: this.startUtc,
+      arrival: sp.arrival, stay: sp.stay, wet: sp.wet, rows: S.rows, cols: S.cols, cell: S.cell, at: (row, col) => ({ x: xOf(S, col), z: zOf(S, row) }),
+      moved: (id) => { const u = this.units.get(id); return u ? { x: u.px, z: u.pz } : this.herds.get(id); }, from: (x, z, dist, half, want, turn) => lookout(this.world.region, this.bare, x, z, dist, half, want, turn), spread: (id) => this.herds.get(id)?.f.sp.spread ?? 20, open: (x, z) => trunksNear(this.world.region, x, z, 26).length < 9,
+      sky: this.sky, pace: this.flights.speed, late: this.wet.length > 0 && this.flights.until(this.wet[0].at) < this.goal, wide: Math.min(2.1, Math.max(1, 0.74 / this.room.y, 0.86 / (this.world.cam.aspect * this.room.x))), ground: (x, z) => this.world.region.height(x, z),
+    });
+    if (this.still) {
+      // without movement: one look at the fire, and the rest is up to the viewer
+      if (scene.fires.length && !this.touchedFire) { this.touchedFire = true; this.focusFire(); }
+      return;
+    }
+    const cut = D.step(dt, scene);
+    if (cut || this.fresh) { o.guide = () => D.view; o.fly(D.view, D.travel(o.now)); this.fresh = false; }
+    if (D.calls) this.flights.bring(D.calls);
+    if (D.beat !== this.beat) this.onBeat?.(this.beat = D.beat);
+    if (D.caption !== this.said) this.onCaption?.(this.said = D.caption);
   }
 
   private fit() {
@@ -321,12 +434,15 @@ export class Landscape implements View3D {
     if (!w.ready || w.lost || !o || this.gone) return;
     this.real += dt;
     w.frame.u.uTime.value = this.real % 3600;
-    const d0 = this.pace * dt, left = this.goal - this.shown;
-    this.shown = left <= d0 ? this.goal : this.shown + d0;
+    const d0 = this.pace * dt, left = this.goal - this.shown, wait = this.wet.length ? this.flights.until(this.wet[0].at) : Infinity;
+    this.shown = Math.max(this.shown, Math.min(wait, left <= d0 ? this.goal : this.shown + d0));
     if (left <= 0) this.pace = 0;
+    if (this.live) this.tint();
     const lapse = this.pace, B = w.burn!, wind = this.blows(), speed = Math.hypot(wind.x, wind.z);
     B.now = this.shown;
     this.daylight();
+    this.soar(dt);
+    if (this.filming && this.live) this.direct(dt);
     (w.flora.wind.value as THREE.Vector4).set(speed > 0.05 ? wind.x / speed : 1, speed > 0.05 ? wind.z / speed : 0, this.still ? 0.2 : Math.min(2.2, 0.35 + speed * 0.19), this.real);
     o.update(dt);
     w.mid.lerp(this.aim, this.cut || this.still ? 1 : smooth(7, dt));
@@ -338,17 +454,20 @@ export class Landscape implements View3D {
     this.things.begin(w.cam, focal);
     this.vehicles(dt, pins, strips);
     this.gear();
+    this.air(dt, pins);
     this.things.end();
     this.animals(dt, focal, pins);
     w.flora.guests = [...w.flora.guests, ...this.things.guests];
-    B.setStrips(strips);
+    B.setStrips(this.bare = strips);
+    this.blaze.through = this.filming && this.director.now === 'air' ? this.director.view : null;
     this.blaze.update(w.cam, dt, this.real, wind, lapse, this.still);
+    this.spray.update(dt, wind, this.flights.speed);
     this.drape();
     this.lines.update(W, H, near, w.cam.fov, w.frame.night);
     const f = this.v.subVectors(o.focus, o.eye), d = f.length();
     if (d > 60) f.multiplyScalar(60 / d);
     w.draw(f, Math.min(70, Math.max(9, d * 0.95)), dt, o.flying ? 7 : 4, 1 + 0.3 * w.frame.night);
-    this.label2(W, H, pins, dt);
+    this.label2(W, H, this.filming ? [] : pins, dt); // the film shows the land without markers; its caption says what is on the picture
     this.onCompass?.(o.yaw / DEG);
     this.cut = false;
   }
@@ -389,10 +508,11 @@ export class Landscape implements View3D {
         const cell = `${Math.round(v.row)},${Math.round(v.col)}`, n = here.get(cell) ?? 0;
         here.set(cell, n + 1);
         if (line) {
-          const [e, s] = along(line.axis_deg), half = line.half * S.cell, tx = xOf(S, line.target[1]), tz = zOf(S, line.target[0]);
+          const [e, s] = along(line.axis_deg), tx = xOf(S, line.target[1]), tz = zOf(S, line.target[0]);
           // vehicles wait on the side the fire reaches last
           const late = (q: number) => { const a = B.age(tx - s * q, tz + e * q); return a === null ? 1e6 : -a; }, side = late(70) >= late(-70) ? 1 : -1;
-          if (v.kind === 'dozer' && busy) { x = tx + e * (half + 6); z = tz + s * (half + 6); u.yaw = Math.atan2(s, e); } else { const off = 13 + n * 5, shift = (n - 1) * 13 + 4; x = tx - s * off * side + e * shift; z = tz + e * off * side + s * shift; u.yaw = Math.atan2(s, e) + 0.12; }
+          const p = besideLine(S, line, n, side, v.kind === 'dozer' && busy);
+          x = p.x; z = p.z; u.yaw = p.yaw;
           this.crewAt(u, line, side, busy);
         } else {
           const a = n * 2.4, p = this.spot(`${cell}:${n}`, u.x + (n ? Math.cos(a) * 17 * Math.sqrt(n) : 0), u.z + (n ? Math.sin(a) * 17 * Math.sqrt(n) : 0), 6.5);
@@ -401,6 +521,7 @@ export class Landscape implements View3D {
         }
         if (strips.length < 44) strips.push({ ax: x, az: z, bx: x, bz: z, wide: v.kind === 'hand_crew' ? 6 : 7.5 });
       }
+      u.px = x; u.pz = z;
       this.put(MODEL[v.kind], x, z, u.yaw, { flat: true });
       const ph = PHASE[v.phase], y = R.base(x, z).y;
       pins.push({ key: `u${v.id}`, x, y: y + 3.4, z, icon: ICON[v.kind], colour: v.color ?? (v.failed ? C.red : ph.color), text: v.label ?? (v.failed ? `${v.name}, failed` : `${v.name}, ${ph.label.toLowerCase()}`), rank: 6, near: 120, stop: 46 });
@@ -408,6 +529,101 @@ export class Landscape implements View3D {
     for (const y of this.villages) if (strips.length < 46) strips.push({ ax: y.x, az: y.z, bx: y.x, bz: y.z, wide: y.yard });
     for (const p of this.posts) if (strips.length < 47) strips.push({ ax: p.x, az: p.z, bx: p.x, bz: p.z, wide: 4 });
     for (const p of this.rest) if (strips.length < 48) strips.push({ ax: p.x, az: p.z, bx: p.x, bz: p.z, wide: 7 });
+  }
+  /** A place of the flights (metres from the middle of the first cell) in region metres. */
+  private onLand(p: { x: number; z: number }) { return { x: xOf(this.study, 0) + p.x, z: zOf(this.study, 0) + p.z }; }
+  /** Where a helicopter waits beside its reservoir, each on its own place; the water plane lies on the water. */
+  private shore(v: Pick<AircraftView, 'id' | 'kind'>) {
+    const p = this.onLand(lakeOf(v.kind));
+    if (v.kind !== 'helicopter') return p;
+    this.shores ??= landings(this.world.region, p.x, p.z, 4);
+    return this.shores[Math.max(0, this.aircraft.filter((a) => a.kind === 'helicopter').findIndex((a) => a.id === v.id)) % Math.max(1, this.shores.length)] ?? p;
+  }
+  private turned = new THREE.Quaternion(); private part = new THREE.Quaternion(); private e = new THREE.Euler(0, 0, 0, 'YZX'); private at3 = new THREE.Vector3(); private down = new THREE.Vector3(); private readonly up = new THREE.Vector3(0, 1, 0);
+
+  /** Where the helicopters and water planes are: as three/flights.ts says, over the hills. Before the camera moves, because it may follow one. */
+  private soar(dt: number) {
+    const R = this.world.region, seen = new Set<string>(), quick = this.flights.speed;
+    this.sky = [];
+    for (const f of this.flights.step(dt)) {
+      if (f.away) continue;
+      seen.add(f.v.id);
+      const heli = f.v.kind === 'helicopter', P = this.onLand({ x: f.col * GRID.cellMeters, z: f.row * GRID.cellMeters });
+      // a waiting helicopter stands on the shore, not on the water
+      if (heli && f.height < 25 && (f.v.phase === 'waiting' || f.v.phase === 'refuel')) { const s = this.shore(f.v), k = 1 - f.height / 25; P.x += (s.x - P.x) * k; P.z += (s.z - P.z) * k; }
+      const c = Math.cos(f.yaw), n = Math.sin(f.yaw), ground = R.base(P.x, P.z).y;
+      let top = ground;
+      // it climbs in time for the hill in front of it; low over the fire it is slow and minds only what is near
+      const ahead = heli ? Math.min(1, Math.max(0.1, (f.height - 58) / 60)) : Math.min(1, Math.max(0.4, (f.height - 45) / 90));
+      if (f.height > 25) for (const q of [-160, 160, 340, 560]) top = Math.max(top, R.base(P.x + c * q * ahead, P.z + n * q * ahead).y - (q === 560 ? 40 * ahead : 0));
+      let h = this.hover.get(f.v.id);
+      if (!h) { h = { y: top + f.height, sx: 0, sz: 0, px: P.x, pz: P.z, poured: 0 }; this.hover.set(f.v.id, h); }
+      h.y += (top + f.height - h.y) * (this.still ? 1 : smooth(1.6 * quick, dt));
+      h.y = Math.max(h.y, ground + Math.min(f.height, 40));
+      // its speed as the picture shows it; a change of plan can move it at once, which is no speed
+      const pace = (d: number) => (dt > 0 ? Math.max(-95, Math.min(95, d / dt / quick)) : 0), vx = pace(P.x - h.px), vz = pace(P.z - h.pz), y = h.y;
+      h.px = P.x; h.pz = P.z;
+      this.sky.push({ f, h, x: P.x, y, z: P.z, ground, vx, vz });
+    }
+    for (const id of this.hover.keys()) if (!seen.has(id)) this.hover.delete(id);
+  }
+  /** Draws them, with their bucket and the water that falls. */
+  private air(dt: number, pins: Pin[]) {
+    const R = this.world.region, T = this.things, S = this.spray, quick = this.flights.speed;
+    for (const { f, h, x, y, z, ground, vx, vz } of this.sky) {
+      const heli = f.v.kind === 'helicopter', P = { x, z }, c = Math.cos(f.yaw), n = Math.sin(f.yaw);
+      const q = this.turned.setFromEuler(this.e.set(f.bank, -f.yaw, -f.pitch)), spot = (m: readonly number[]) => this.at3.set(m[0], m[1], m[2]).applyQuaternion(q), spinning = f.height > 0.8, turn = this.still ? 0 : this.real * 20;
+      T.pose(heli ? 'heli' : 'boat', P.x, y, P.z, q);
+      if (heli) {
+        const r = spot(MOUNT.rotor), rx = P.x + r.x, ry = y + r.y, rz = P.z + r.z;
+        T.pose('rotor', rx, ry, rz, this.part.setFromAxisAngle(this.up, spinning ? turn : 0.4).premultiply(q));
+        if (spinning) S.disc(rx, ry + 0.1, rz, q, MOUNT.rotorRadius, true);
+        const t = spot(MOUNT.tailrotor), flat = this.part.setFromEuler(new THREE.Euler(Math.PI / 2, 0, 0)).premultiply(q).clone();
+        T.pose('tailrotor', P.x + t.x, y + t.y, P.z + t.z, new THREE.Quaternion().setFromAxisAngle(this.up, turn * 2.7).premultiply(flat));
+        if (spinning) S.disc(P.x + t.x, y + t.y, P.z + t.z, flat, MOUNT.tailRadius, true, 1.3);
+      } else for (const m of MOUNT.props) {
+        const t = spot(m), flat = this.part.setFromEuler(new THREE.Euler(0, 0, -Math.PI / 2)).premultiply(q).clone();
+        T.pose('prop', P.x + t.x, y + t.y, P.z + t.z, new THREE.Quaternion().setFromAxisAngle(this.up, turn * 3.1).premultiply(flat));
+        S.disc(P.x + t.x, y + t.y, P.z + t.z, flat, MOUNT.propRadius, false, 1.6);
+      }
+      // the bucket hangs on its line and lags behind
+      let bx = P.x, by = y + 0.6, bz = P.z;
+      if (heli && f.height > LINE - 3) {
+        const v = Math.hypot(vx, vz), lag = v > 0.5 ? Math.min(0.42, v * 0.0062) / v : 0, k = smooth(1.5 * Math.min(4, quick), dt), hook = spot(MOUNT.hook), hx = P.x + hook.x, hy = y + hook.y, hz = P.z + hook.z;
+        h.sx += (-vx * lag + (this.still ? 0 : 0.018 * Math.sin(this.real * 1.1 + f.v.id.length)) - h.sx) * k; h.sz += (-vz * lag + (this.still ? 0 : 0.018 * Math.cos(this.real * 0.9)) - h.sz) * k;
+        this.down.set(-h.sx, 1, -h.sz).normalize();
+        bx = hx - this.down.x * LINE; by = hy - this.down.y * LINE; bz = hz - this.down.z * LINE;
+        T.pose('bucket', bx, by, bz, this.part.setFromUnitVectors(this.up, this.down));
+      }
+      this.pour(f.falls, f.fills, heli, h, dt * quick, bx, by, bz, heli ? vx * 0.35 : c * 62, heli ? vz * 0.35 : n * 62, ground);
+      pins.push({ key: `v${f.v.id}`, x: P.x, y: y + (heli ? 7 : 10), z: P.z, icon: heli ? 'helicopter' : 'plane', colour: airColor(f.v), text: `${f.v.name}, ${airDoing(f.v).toLowerCase()}`, rank: 6.4, near: 200, stop: 260, flies: true });
+    }
+    // the reservoirs, for those who look that far
+    for (const kind of new Set(this.aircraft.map((a) => a.kind))) { const p = this.onLand(lakeOf(kind)); pins.push({ key: `l${kind}`, ...p, y: R.base(p.x, p.z).y + 6, icon: 'water', colour: C.blue, text: PARAMS.air[kind].reservoir.name, rank: 3.4, near: 500, stop: 1100 }); }
+    // ground that has just been put out steams for some time
+    if (this.wet.length && !this.still) for (const w of this.wet) {
+      const old = this.shown - w.at;
+      if (old < 0 || old > 35 || Math.random() > dt * 2.6 * (1 - old / 40) * Math.min(1, 14 / this.wet.length)) continue;
+      const x = w.x + (Math.random() - 0.5) * GRID.cellMeters, z = w.z + (Math.random() - 0.5) * GRID.cellMeters, g = R.base(x, z).y;
+      S.add('steam', x, g + 2, z, 0, 2 + Math.random() * 1.5, 0, 5 + Math.random() * 5, 6 + Math.random() * 5, g, 0.75);
+    }
+  }
+  /** Water out of a bucket or a belly; ds: seconds of the round that pass. */
+  private pour(falls: number, fills: boolean, heli: boolean, h: Hover, ds: number, x: number, y: number, z: number, vx: number, vz: number, ground: number) {
+    if (this.still) return;
+    const r = Math.random;
+    if (falls > 0.02 && y - ground < 130) {
+      h.poured += falls * ds * (heli ? 150 : 480);
+      const n = Math.min(70, Math.floor(h.poured));
+      h.poured -= n;
+      for (let i = 0; i < n; i++) { const a = r() * 6.28, q = Math.sqrt(r()) * (heli ? 1.1 : 1.4), back = heli ? 0 : r() * 9; this.spray.add('water', x + Math.cos(a) * q * 0.6 - (vx / 62) * back, y - 0.6 - r() * 2, z + Math.sin(a) * q * 0.6 - (vz / 62) * back, vx + Math.cos(a) * q * (heli ? 1.5 : 3.4), -4 - r() * 7, vz + Math.sin(a) * q * (heli ? 1.5 : 3.4), (heli ? 0.45 : 0.8) + r() * 0.65, 12, ground); }
+    } else if (fills) {
+      // spray on the reservoir
+      h.poured += ds * (heli ? 12 : 60);
+      const n = Math.min(20, Math.floor(h.poured));
+      h.poured -= n;
+      for (let i = 0; i < n; i++) this.spray.add('mist', x + (r() - 0.5) * 4, ground + 0.6, z + (r() - 0.5) * 4, (r() - 0.5) * 7, 2 + r() * 3, (r() - 0.5) * 7, 1.4 + r() * 1.6, 1.4 + r(), ground, 0.6);
+    } else h.poured = 0;
   }
   private lineOf(v: U, lines: BuiltLine[]) { return v.phase === 'building_line' || v.phase === 'holding' ? lines.filter((l) => l.unit === v.id).pop() : undefined; }
   /** People at a fire line: they work outwards from its middle, half of them at each end, and stand along it once it is done. */
@@ -439,11 +655,13 @@ export class Landscape implements View3D {
     });
   }
 
+  /** The film camera is with this herd. */
+  private watches(id: string) { return this.filming && this.director.now === 'herd' && this.director.subject === id; }
   private animals(dt: number, focal: number, pins: Pin[]) {
     const w = this.world, A = this.actors, e = w.frame.eye, R = w.region;
     A.begin(w.cam, focal, this.real, dt, 1, this.cut);
     if (this.showHerds) for (const h of this.herds.values()) {
-      const k = smooth(2.2, dt), nx = h.x + (h.tx - h.x) * k, nz = h.z + (h.tz - h.z) * k, q = smooth(6, dt);
+      const { x: nx, z: nz } = herdWalk(h, { x: h.tx, z: h.tz }, dt, this.watches(h.v.id), h.v.state === 'fleeing'), q = smooth(6, dt);
       h.vx += ((nx - h.x) / Math.max(dt, 1e-3) - h.vx) * q; h.vz += ((nz - h.z) / Math.max(dt, 1e-3) - h.vz) * q; h.x = nx; h.z = nz;
       const going = Math.hypot(h.vx, h.vz);
       if (going > 0.4) h.heading += turn(h.heading, Math.atan2(h.vz, h.vx)) * smooth(4, dt);
@@ -486,14 +704,17 @@ export class Landscape implements View3D {
 
   /** Routes, zones, tracks and the edge of the study area, laid over the land. */
   private drape() {
-    const S = this.study, routes = [...this.units.values()].filter((u) => u.v.phase === 'en_route' && u.v.target), key = `${this.linesKey}|${this.cell}|${routes.map((u) => `${u.v.id}${u.v.row.toFixed(1)},${u.v.col.toFixed(1)}>${u.v.target}`).join(';')}`;
+    const S = this.study, routes = [...this.units.values()].filter((u) => u.v.phase === 'en_route' && u.v.target), ways = new Map(this.aircraft.filter((a) => a.target).map((a) => [`${a.kind}${a.target}`, a])), key = `${this.filming}|${this.linesKey}|${this.cell}|${[...ways.keys()].join()}|${routes.map((u) => `${u.v.id}${u.v.row.toFixed(1)},${u.v.col.toFixed(1)}>${u.v.target}`).join(';')}`;
     const light = (css: string, a: number): [number, number, number, number] => { const c = new THREE.Color(css); return [c.r * 1.5, c.g * 1.5, c.b * 1.5, a]; }, p = ([r, c]: [number, number]): [number, number] => [xOf(S, c), zOf(S, r)];
     if (key === this.draped) return;
     this.draped = key;
+    if (this.filming) { this.lines.set([], key); return; } // the film shows the land as it is
     const list: Line[] = [{ points: [p([-0.5, -0.5]), p([-0.5, S.cols - 0.5]), p([S.rows - 0.5, S.cols - 0.5]), p([S.rows - 0.5, -0.5])], colour: [0.75, 0.86, 1, 0.4], width: 1.4, closed: true }];
     for (const l of this.drawnLines) list.push({ points: l.points.map(p), colour: light(l.color, 0.95), width: 2.2, dashed: l.dashed, closed: l.closed });
     if (this.cell) { const [r, c] = this.cell; list.push({ points: [p([r - 0.5, c - 0.5]), p([r - 0.5, c + 0.5]), p([r + 0.5, c + 0.5]), p([r + 0.5, c - 0.5])], colour: light(C.accent, 1), width: 2.6, closed: true }); }
     for (const u of routes) list.push({ points: [p([u.v.row, u.v.col]), p(u.v.target!)], colour: light(C.mist, 0.9), width: 2, dashed: true });
+    // the way of the aircraft to their reservoir
+    for (const a of ways.values()) { const L = this.onLand(lakeOf(a.kind)); list.push({ points: [[L.x, L.z], p(a.target!)], colour: light(C.blue, 0.75), width: 1.8, dashed: true }); }
     this.lines.set(list, key);
   }
   private draped = '-';
@@ -521,7 +742,7 @@ export class Landscape implements View3D {
     this.gone = true;
     cancelAnimationFrame(this.raf);
     for (const f of this.off) f();
-    this.orbit?.dispose(); this.blaze?.dispose(); this.things?.dispose(); this.lines?.dispose();
+    this.orbit?.dispose(); this.blaze?.dispose(); this.things?.dispose(); this.lines?.dispose(); this.spray?.dispose();
     this.world.dispose();
     this.leave();
   }

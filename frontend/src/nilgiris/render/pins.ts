@@ -14,6 +14,9 @@ export const ICONS = {
   thermal: ['M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0'],
   fire: ['M12 3q1 4 4 6.5t3 5.5a1 1 0 0 1-14 0 5 5 0 0 1 1-3 1 1 0 0 0 5 0c0-2-1.5-3-1.5-5q0-2 2.5-4'],
   satellite: ['m13.5 6.5-3.148-3.148a1.205 1.205 0 0 0-1.704 0L6.352 5.648a1.205 1.205 0 0 0 0 1.704L9.5 10.5', 'M16.5 7.5 19 5', 'm17.5 10.5 3.148 3.148a1.205 1.205 0 0 1 0 1.704l-2.296 2.296a1.205 1.205 0 0 1-1.704 0L13.5 14.5', 'M9 21a6 6 0 0 0-6-6', 'M9.352 10.648a1.205 1.205 0 0 0 0 1.704l2.296 2.296a1.205 1.205 0 0 0 1.704 0l4.296-4.296a1.205 1.205 0 0 0 0-1.704l-2.296-2.296a1.205 1.205 0 0 0-1.704 0z'],
+  helicopter: ['M11 17v4', 'M14 3v8a2 2 0 0 0 2 2h5.865', 'M17 17v4', 'M18 17a4 4 0 0 0 4-4 8 6 0 0 0-8-6 6 5 0 0 0-6 5v3a2 2 0 0 0 2 2z', 'M2 10v5', 'M6 3h16', 'M7 21h14', 'M8 13H2'],
+  plane: ['M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2'],
+  water: ['M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5S5 13 5 15a7 7 0 0 0 7 7'],
   paw: ['M13 4a2 2 0 1 1-4 0 2 2 0 0 1 4 0', 'M20 8a2 2 0 1 1-4 0 2 2 0 0 1 4 0', 'M22 16a2 2 0 1 1-4 0 2 2 0 0 1 4 0', 'M9 10a5 5 0 0 1 5 5v3.5a3.5 3.5 0 0 1-6.84 1.045q-.64-2.065-2.7-2.705A3.5 3.5 0 0 1 5.5 10Z'],
 } as const;
 export type Icon = keyof typeof ICONS;
@@ -38,6 +41,8 @@ export interface Pin {
   loud?: boolean;
   /** metres the camera stops away from it after a click */
   stop?: number;
+  /** it is in the air: the name stands beside or above its badge, never over the thing itself below it */
+  flies?: boolean;
 }
 interface Shown { sx: number; sy: number; on: boolean; d: number; big: number; alpha: number; text: number; /** which of its places the name has (see spots) */ side: number }
 
@@ -81,7 +86,8 @@ export class Pins {
   /** Left top corners where a name can stand, the best first: under its badge, right or left of it, above it. A name without a badge stands above its place; that of a ring, and one that must be read, also below or beside it. */
   private spots(p: Pin, s: Shown, bare: boolean, wd: number): [number, number][] {
     const x = this.edge(s.sx, wd), y = s.sy - 7 - R;
-    if (!bare) return [[x, s.sy + 3], [s.sx + R + 8, y - 10], [s.sx - R - 8 - wd, y - 10], [x, y - R - 23]];
+    const beside: [number, number][] = [[s.sx + R + 8, y - 10], [s.sx - R - 8 - wd, y - 10], [x, y - R - 23]];
+    if (!bare) return p.flies ? beside : [[x, s.sy + 3], ...beside];
     if (!p.loud && !p.ring) return [[x, s.sy - 30]];
     const off = p.ring ? 22 : 12;
     return [[x, s.sy - 30], [x, s.sy + 11], ...(p.loud ? [[x, s.sy - 54] as [number, number]] : []), [s.sx + off, s.sy - 10], [s.sx - off - wd, s.sy - 10]];

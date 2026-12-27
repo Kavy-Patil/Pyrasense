@@ -292,8 +292,10 @@ export function containmentStep(w: World) {
   for (const cells of fires) {
     let anchor = cells[0], edges = 0;
     const frontier = new Set<number>();
+    let wet = 0;
     for (const u of cells) {
       anchor = Math.min(anchor, u);
+      if (w.fire.outAt[u] <= T) { wet++; continue; } // put out from the air: no open edge here
       const ur = Math.floor(u / GRID.cols), uc = u % GRID.cols;
       N8.forEach(([dr, dc], i) => {
         const r = ur + dr, c = uc + dc;
@@ -317,7 +319,7 @@ export function containmentStep(w: World) {
     let contained = w.containedFires.get(anchor) ?? null;
     if (contained === null && frontier.size === 0) {
       contained = T;
-      emit(w, 'contained', 'fire', `Fire around ${Math.floor(anchor / GRID.cols)}, ${anchor % GRID.cols} burned out against natural barriers`, { row: Math.floor(anchor / GRID.cols), col: anchor % GRID.cols });
+      emit(w, 'contained', wet ? 'unit' : 'fire', wet ? `Fire around ${Math.floor(anchor / GRID.cols)}, ${anchor % GRID.cols} put out: water from the air closed its last open edge` : `Fire around ${Math.floor(anchor / GRID.cols)}, ${anchor % GRID.cols} burned out against natural barriers`, { row: Math.floor(anchor / GRID.cols), col: anchor % GRID.cols });
     } else if (contained === null && crew.length && line >= perimeter) {
       w.fire.seal([...frontier], T);
       contained = T;

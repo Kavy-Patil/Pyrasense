@@ -34,6 +34,15 @@ export const ClockCompass = forwardRef<HTMLDivElement, { clock: string; classNam
   );
 });
 
+/** What the film camera shows at the moment, like the caption under a film. */
+export function FilmCaption({ text }: { text: string }) {
+  return (
+    <div className="absolute inset-x-3 bottom-12 z-10 flex justify-center !pointer-events-none" data-solid>
+      <p key={text.replace(/\d+/g, '')} className="film-caption">{text}</p>
+    </div>
+  );
+}
+
 /** While the landscape loads; the 2D map stays visible behind it. */
 export function Loading3D({ done }: { done: number }) {
   return (
