@@ -8,6 +8,7 @@ import { Engine } from './engine';
 import { comparisonPayload, configIdFor, runPayload, withDbScenarios } from './persist';
 import { AIR_CHOICES, AIR_VARIANTS, COMPARISON_VARIANTS, REPLAN_VARIANTS, SCENARIOS } from './params';
 import { changed, configOf, firstSettings, type SimSettings } from './setup';
+import { Stage } from './stage';
 import { runComparison, type ComparisonResult } from './compare';
 import type { DisruptionSpec, Frame, SimConfig, SimEvent } from './types';
 import { lookAt } from '../command/goTo';
@@ -69,6 +70,8 @@ interface SimCtx {
   setCaption: (text: string) => void;
   /** Milliseconds one step should take at normal speed, as the film asks for it; null: the usual pace. */
   tempo: { current: number | null };
+  /** Whether the map that shows the run is still loading, in 3D or in 2D. The run waits for it (stage.ts). */
+  stage: Stage;
   act: (a: OperatorAction) => void;
   /** Injects a disruption into the running simulation; it applies at the start of the next step. */
   disrupt: (spec: DisruptionSpec) => void;
@@ -137,6 +140,7 @@ export function SimProvider({ children }: { children: ReactNode }) {
   const [film, setFilmState] = useState(false);
   const [caption, setCaption] = useState('');
   const tempo = useRef<number | null>(null), filmed = useRef(false), held = useRef(false);
+  const [stage] = useState(() => new Stage());
   const setFilm = useCallback((on: boolean, keep = false) => {
     setFilmState(on);
     filmed.current = on; held.current = !on;
@@ -217,7 +221,10 @@ export function SimProvider({ children }: { children: ReactNode }) {
     const wait = () => ((tempo.current ?? (held.current ? HELD : TICK_MS[1])) * TICK_MS[speed]) / TICK_MS[1];
     let id = 0;
     const beat = () => {
-      id = window.setTimeout(beat, wait());
+      // nobody should miss the start of a run because its map is still loading
+      const { step, after } = stage.beat(wait());
+      id = window.setTimeout(beat, after);
+      if (!step) return;
       const e = engineRef.current;
       const t = tickRef.current;
       if (!e || t >= maxTick) { setPlaying(false); return; }
@@ -236,7 +243,7 @@ export function SimProvider({ children }: { children: ReactNode }) {
     };
     id = window.setTimeout(beat, wait());
     return () => clearTimeout(id);
-  }, [playing, speed, maxTick, ensure, bump, toast, setTickState]);
+  }, [playing, speed, maxTick, ensure, bump, toast, setTickState, stage]);
 
   const engine = engineRef.current;
   const frame = engine ? engine.frames[Math.min(tick, engine.frames.length - 1)] ?? null : null;
@@ -335,7 +342,7 @@ export function SimProvider({ children }: { children: ReactNode }) {
     inputs, scenarios, scenario, config, settings, setSettings, saved, compareSaved,
     engine, version, stale, start, reset, runToEnd,
     tick, setTick, maxTick, frame, atHead, events,
-    playing, setPlaying, speed, setSpeed, film, setFilm, caption, setCaption, tempo, act, disrupt, pendingDisruptions, pickingFire, setPickingFire,
+    playing, setPlaying, speed, setSpeed, film, setFilm, caption, setCaption, tempo, stage, act, disrupt, pendingDisruptions, pickingFire, setPickingFire,
     pickingIgnition, setPickingIgnition, showTruth, setShowTruth,
     compare: {
       running: cmpRunning, done: cmpDone, total: cmpTotal, seeds: cmpSeeds, setSeeds: setCmpSeeds, mode: cmpMode, setMode: setCmpMode,

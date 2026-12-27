@@ -26,10 +26,12 @@ export async function openView(host: HTMLElement, inputs: SimInputs, progress: (
       return { view, real: true };
     }
     drop();
+    let open = true;
     try {
       const { Landscape } = await import('./landscape');
-      return { view: await Landscape.open(host, inputs, progress, wanted), real: true };
+      return { view: await Landscape.open(host, inputs, (done) => { if (open) progress(done); }, wanted), real: true };
     } catch (e) {
+      open = false; // files that still arrive say nothing any more: the plain model takes its place
       if (!wanted()) throw e;
       console.warn('The realistic landscape could not be opened; the plain 3D model is shown instead.', e);
     }

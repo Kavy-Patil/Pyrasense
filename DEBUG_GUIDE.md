@@ -38,7 +38,7 @@ Then open http://127.0.0.1:5173.
 | `npm run grid:test` | 76 checks pass, on 64×64, 40×90 and 100×72 maps with deliberately messy data, both plain 3D views included |
 | `npm run wildlife:test` | 37 checks pass. The animals page's simulation on the real map of the Nilgiris |
 | `npm run lang:check` | All 11 language files are complete (1 line each), then a list of what still shows in English |
-| `npm run fire3d:test` | 53 checks pass. The realistic 3D view shows what the simulation says, the buttons over the maps go where they say, warnings stay readable in a crowd, and the film camera is at the fire in time, stays above the trees and shows what its caption says (about 12 seconds) |
+| `npm run fire3d:test` | 58 checks pass. The realistic 3D view shows what the simulation says, the buttons over the maps go where they say, warnings stay readable in a crowd, and the film camera is at the fire in time, stays above the trees and shows what its caption says; a run waits until its map is there (about 12 seconds) |
 
 These were run on this machine on 2026-12-20, from a fresh unzip of the previous zip with identical code. Since then only this guide and two README lines changed, and `backend/pyrasense.db` was added to the zip.
 
@@ -247,7 +247,7 @@ Both now have regression tests in `backend/tests/test_wind_shift.py`.
 
 - **Start a fire, 3D view.** Clicking works on the 2D map and in the realistic 3D view (checked 2026-12-22). In the plain 3D model, which opens for demo data and other regions, only the 2D map can be clicked; the button says so.
 - **3D view in a background tab.** Browsers slow down pages that are not in front, so a run seems to stand still there. It goes on when the tab is shown again.
-- **3D view, first picture.** It downloads about 24 MB. With a slow connection, open it once before a demo; the browser keeps the files.
+- **3D view, first picture.** It downloads about 24 MB. With a slow connection, open it once before a demo; the browser keeps the files. A run that is started meanwhile waits for it, at most 45 seconds after the last part that arrived (`frontend/src/sim/stage.ts`).
 - **Fractional counts.** In comparisons, the median of a count can be fractional (for example "0.5 places reached" over 10 seeds).
 - **Old-load 400 error.** One "Failed to load resource: 400" console error appeared, marked "from an earlier page load", from before the dev server was restarted on the new database. Its cause was not confirmed. It did not recur on fresh loads; saves worked.
 - **No linter.** There is no ESLint setup. `npm run typecheck` (strict TypeScript, `noUnusedLocals`) is the only static check.

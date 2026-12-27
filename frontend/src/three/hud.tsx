@@ -43,14 +43,29 @@ export function FilmCaption({ text }: { text: string }) {
   );
 }
 
-/** While the landscape loads; the 2D map stays visible behind it. */
-export function Loading3D({ done }: { done: number }) {
+/** What a run says that has been started before its map is there (sim/stage.ts). */
+const WAITS = 'The simulation waits until it has loaded';
+
+/** While the landscape loads; the 2D map stays visible behind it. run: a simulation waits for it. */
+export function Loading3D({ done, run = false }: { done: number; run?: boolean }) {
   return (
     <div className="absolute grid place-items-center p-6 pointer-events-none" style={{ inset: 'var(--free-inset, 0px)' }} role="status">
       <div className="float-card px-5 py-4 w-[min(300px,100%)] text-center">
         <p className="text-[14px] font-semibold">Loading the 3D landscape</p>
-        <p className="text-[12.5px] text-mute">Terrain, forest, animals and fire</p>
+        <p className="text-[12.5px] text-mute">{run ? WAITS : 'Terrain, forest, animals and fire'}</p>
         <div className="mt-3 h-1.5 rounded-full bg-white/10 overflow-hidden"><div className="h-full bg-accent rounded-full transition-[width] duration-200" style={{ width: `${Math.round(done * 100)}%` }} /></div>
+      </div>
+    </div>
+  );
+}
+
+/** The same for the 2D map. It is there within a second or two, so it is only said to somebody who has started a simulation. */
+export function LoadingMap() {
+  return (
+    <div className="absolute inset-0 grid place-items-center p-6 !pointer-events-none" role="status">
+      <div className="float-card px-5 py-4 w-[min(300px,100%)] text-center">
+        <p className="text-[14px] font-semibold">Loading the 2D map</p>
+        <p className="text-[12.5px] text-mute">{WAITS}</p>
       </div>
     </div>
   );

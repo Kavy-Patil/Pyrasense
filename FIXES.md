@@ -184,6 +184,24 @@ change. A run with the settings it opens with now has helicopters, so its number
 Checks: `air:test` 39 (3 new), `fire3d:test` 53 (10 new). The film was also looked at picture by picture in the dev server, in 3D and
 in 2D, in a narrow and in a wide window. Not tried: a real phone.
 
+## 10. A run waits until its map is there (27 Dec 2026)
+
+Found on the live site right after publishing sections 8 and 9: the **Run simulation** button is there after two seconds, but on a first
+visit the 3D landscape took about 21 seconds to load. A run that was started at once played on without a picture, and when the
+landscape appeared it was 17:20 of 18:00.
+
+| Problem | Fix |
+|---|---|
+| A run played while its map was still loading: 21 seconds in 3D, a few seconds in 2D on a slow phone line | the clock of the run waits for the map (`sim/stage.ts`), and a card says so. The same when somebody changes to the 3D view during a run |
+| On such a phone the film camera switched itself off, so there was no film at all: a new film took the last place that a page had named for a wish to look elsewhere | it only listens to places named from then on (`followPlace` in `command/goTo.ts`) |
+| With a file of the landscape missing, the plain 3D model was open but stayed hidden behind the loading card | files that still arrive after that say nothing any more (`three/open.ts`) |
+
+A connection that stalls does not hold a run for ever: when no further part of the map has arrived for 45 seconds, it plays all the same.
+The engine and its results are the same.
+
+Checks: `fire3d:test` 58 (5 new). In a browser with an empty cache and a slowed-down line: a first visit with Run pressed at once, in 3D
+and at phone size; a missing file; changing to 2D, to 3D, pause and "To end" while it loads. Not tried: a real phone.
+
 ## Changed files
 
 - `backend/app/services/sim/fire.py`, `replan.py`, `response.py`, `params.py` (`ENGINE_VERSION` 1.2)
@@ -222,6 +240,9 @@ in 2D, in a narrow and in a wide window. Not tried: a real phone.
   `nilgiris/render/` (`orbit.ts`, `blaze.ts`, `terrain.ts`), `three/` (`flights.ts`, `hud.tsx`, `landscape.ts`, `place.ts`,
   `placetest.ts`, `scene3d.ts`, `Sim3D.tsx`), `components/maps/` (`MapCanvas.tsx`, `MapChrome.tsx`, `MapTools.tsx`, `airLayer.ts`),
   `command/CommandApp.tsx`, `command/base.css`, `modes/Simulation.tsx`, `sim/SimProvider.tsx`, `sim/airtest.ts`, `i18n/lang/`
+- 27 Dec, a run waits for its map: new `frontend/src/sim/stage.ts`; changes in `sim/SimProvider.tsx`, `three/` (`Sim3D.tsx`, `hud.tsx`,
+  `open.ts`, `placetest.ts`), `command/` (`CommandApp.tsx`, `goTo.ts`), `components/maps/` (`MapCanvas.tsx`, `MapTools.tsx`),
+  `i18n/lang/` (two new texts in each file); `DEBUG_GUIDE.md`, `frontend/README.md`, `docs/AIRCRAFT.md`, `docs/DESIGN_COMMAND_CENTRE.md`
 - 22 Dec, documents: `README.md`, `DEBUG_GUIDE.md`, `DESIGN.md`, `THIRD_PARTY_NOTICES.md`, `docs/DATA_PLAN.md`,
   `frontend/README.md`
 - `FIXES.md` (this file)

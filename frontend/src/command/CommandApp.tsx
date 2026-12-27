@@ -70,6 +70,13 @@ function BootScreen() {
   );
 }
 
+/** While the code of the 3D view arrives. run: a simulation would be shown in it, and waits for it. */
+function ViewComing({ run }: { run: boolean }) {
+  const { stage } = useSim();
+  useEffect(() => { if (!run) return; stage.loading(); return () => stage.ready(); }, [run, stage]);
+  return <div className="absolute inset-0 z-[5] bg-bg grid place-items-center"><Radar label="Loading 3D view" /></div>;
+}
+
 /** The view a visit starts with: the last one chosen, otherwise the 3D landscape on computers and the lighter 2D map on touch devices. */
 const VIEW = 'pyrasense.view';
 function firstView(): boolean {
@@ -132,7 +139,7 @@ function Workspace() {
         <MapGuard>
           <MapCanvas onHover={setHover} covered={show3d} labels={labels} />
           {show3d && (
-            <Suspense fallback={<div className="absolute inset-0 z-[5] bg-bg grid place-items-center"><Radar label="Loading 3D view" /></div>}>
+            <Suspense fallback={<ViewComing run={simMode} />}>
               {simMode ? <Sim3D labels={labels} onLabels={setLabels} /> : <Map3D labels={labels} onLabels={setLabels} />}
             </Suspense>
           )}

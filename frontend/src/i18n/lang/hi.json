@@ -2337,4 +2337,6 @@
 "water plane {0} brings {1} of water":"पानी वाला विमान {0} {1} पानी लाता है",
 "{0} burned in this simulation":"इस सिमुलेशन में {0} जला",
 "no fire at the moment":"अभी कोई आग नहीं है",
-"aircraft stay on the ground in this comparison":"इस तुलना में विमान ज़मीन पर रहते हैं"}
+"aircraft stay on the ground in this comparison":"इस तुलना में विमान ज़मीन पर रहते हैं",
+"the simulation waits until it has loaded":"लोड होने तक सिमुलेशन रुका रहेगा",
+"loading the {0}d map":"{0}D नक्शा लोड हो रहा है"}

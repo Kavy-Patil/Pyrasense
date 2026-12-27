@@ -349,7 +349,7 @@ A play button, the time, a slider (`.day-range`) whose track shows night, dawn, 
 
 ### Empty, loading and error states
 
-Panels that need a selection show an empty state with a one-line next step. Loading uses skeletons, or a radar sweep while the simulation computes. If the database cannot be reached, the app says so and falls back to labelled demo data.
+Panels that need a selection show an empty state with a one-line next step. Loading uses skeletons, or a radar sweep while the simulation computes. A simulation that has been started waits while its map loads, and the loading card says so. If the database cannot be reached, the app says so and falls back to labelled demo data.
 
 ## Motion
 

@@ -9,7 +9,7 @@ import { FIRE_BURNING } from '../../sim/fire';
 import { useSim } from '../../sim/SimProvider';
 import { useStore } from '../../state/store';
 import { C } from '../../theme';
-import { ClockCompass, FilmCaption, HUD_BTN, useCompact, WindChip } from '../../three/hud';
+import { ClockCompass, FilmCaption, LoadingMap, HUD_BTN, useCompact, WindChip } from '../../three/hud';
 import { FRONT_MIN } from '../../three/built';
 import { istClock } from '../../utils/format';
 import { aircraftOn } from './airLayer';
@@ -121,6 +121,7 @@ export function Map2DTools({ labels, onLabels }: { labels: boolean; onLabels: (v
       {wind && <WindChip ref={arrow} speed={wind.wind_speed_m_s} fromDeg={wind.wind_from_deg} className="top-[100px]" note={mode === 'scenario' ? 'scenario' : undefined} />}
       <MapNote text={note} />
       {filming && live.caption && <FilmCaption text={live.caption} />}
+      {simMode && live.playing && live.stage.waits() && <LoadingMap />}
     </div>
   );
 }

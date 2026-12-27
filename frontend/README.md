@@ -29,7 +29,7 @@ Open http://127.0.0.1:5173. The command centre's top bar should say **Real lands
 | `npm run wind:test` | Wind Shift on the real database: disruptions without a restart, replanning, determinism (21 checks). Add `-- --study` for the 10-seed original-vs-adaptive table |
 | `npm run air:test` | Aircraft on the real database: water on the fire model, flying times, fuel, daylight and wind limits, every litre counted, the same results as engine 1.2 without aircraft, and how they fly on the maps (39 checks). Afterwards `node .airtest/airtest.js compare 40` prints the table of docs/AIRCRAFT.md |
 | `npm run wildlife:test` | The animals page's simulation on the real map: right heights and habitats, daily routines, no jumps, flight from a fire, the same animals on every visit (37 checks) |
-| `npm run fire3d:test` | What the realistic 3D view shows is what the simulation says: flames, cleared lines, vehicles, houses, camera traps, herds; the lakes and landing places of the aircraft; where the buttons over the maps go to, that names which must be read are readable, and whole runs with the film camera (53 checks) |
+| `npm run fire3d:test` | What the realistic 3D view shows is what the simulation says: flames, cleared lines, vehicles, houses, camera traps, herds; the lakes and landing places of the aircraft; where the buttons over the maps go to, that names which must be read are readable, whole runs with the film camera, and that a run waits until its map is there (58 checks) |
 | `npm run lang:check` | All 11 language files are complete; lists what is not translated yet |
 
 ## Where the data comes from
@@ -108,7 +108,7 @@ different looks, so `src/dress.ts` puts exactly one sheet into the page: `story/
 
 **2D or 3D on every map page.** The **2D map / 3D view** switch in the top bar works on every page except Data. A first visit opens in 3D on computers and in 2D on touch devices; after that the last choice counts.
 - **Same controls on both:** Overview, Top, Fire, Animals and Labels, with clock, compass and wind (`src/components/maps/MapTools.tsx`). Fire goes to each burning fire in turn; on pages without a running fire it goes to events an operator should look at and to satellite detections (`spots.ts`). A simulation with aircraft has one button more, **Aircraft**.
-- **Film:** when a run starts, the camera flies to the fire by itself and films the run, with a caption, until somebody touches the map (`src/three/film.ts` decides what to show; `film2d.ts` does the same on the 2D map). The run plays slower while there is something to see. The button switches it on and off, and the browser remembers the choice.
+- **Film:** when a run starts, the camera flies to the fire by itself and films the run, with a caption, until somebody touches the map (`src/three/film.ts` decides what to show; `film2d.ts` does the same on the 2D map). The run plays slower while there is something to see, and it does not start before its map has loaded, in 3D or in 2D (`src/sim/stage.ts`). The button switches it on and off, and the browser remembers the choice.
 - **One camera:** panels, buttons and opening pages name a place in `src/command/goTo.ts`, and both maps follow it.
 - **The 2D map's ground** loads about 3 MB of pictures, and 4 MB more when someone comes close enough to see single trees.
 
@@ -200,6 +200,7 @@ src/
     replan.ts, fronts.ts  Wind Shift: fronts, forecasts and the adaptive replanner
     air.ts             aircraft: calling, flying, choosing the cell, dropping
     setup.ts           what the setup starts with, and the run it stands for
+    stage.ts           a run waits until the map that shows it is there
   data/ml/             the wildlife model's results, extracted from ai_engine/ reports (Data page)
   story/               launch page: sections, the flight (earth/), 3D maps, graphs, its style sheet and colours
   viz/                 the launch page's satellite photo and painted ground (the 2D map's fallback ground too)

@@ -2337,4 +2337,6 @@
 "water plane {0} brings {1} of water":"ജലവിമാനം {0} {1} വെള്ളം കൊണ്ടുവരുന്നു",
 "{0} burned in this simulation":"ഈ സിമുലേഷനിൽ {0} കത്തി",
 "no fire at the moment":"ഇപ്പോൾ തീയില്ല",
-"aircraft stay on the ground in this comparison":"ഈ താരതമ്യത്തിൽ വിമാനങ്ങൾ നിലത്തുതന്നെ നിൽക്കുന്നു"}
+"aircraft stay on the ground in this comparison":"ഈ താരതമ്യത്തിൽ വിമാനങ്ങൾ നിലത്തുതന്നെ നിൽക്കുന്നു",
+"the simulation waits until it has loaded":"ലോഡാകും വരെ സിമുലേഷൻ കാത്തിരിക്കും",
+"loading the {0}d map":"{0}D ഭൂപടം ലോഡാകുന്നു"}

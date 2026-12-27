@@ -22,8 +22,9 @@ export function goTo(row: number, col: number, zoom?: number) { asked = performa
 /** A panel named a place a moment ago: a page that opens now keeps it. */
 export const justAsked = () => performance.now() - asked < 400;
 
-/** Calls `go` with each new place, and at once if `map` has not followed the present one yet. */
-export function followPlace(map: object, go: (p: Place | null) => void): () => void {
+/** Calls `go` with each new place, and at once if `map` has not followed the present one yet. later: only with places named from now on. */
+export function followPlace(map: object, go: (p: Place | null) => void, later = false): () => void {
+  if (later) done.set(map, turn);
   const f = () => { if (done.get(map) !== turn) { done.set(map, turn); go(place); } };
   subs.add(f);
   f();

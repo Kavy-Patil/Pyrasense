@@ -20,6 +20,7 @@ import { applyStudyArea, GRID } from '../config';
 import { Engine } from '../sim/engine';
 import { FIRE_BURNED, FIRE_BURNING, FIRE_UNBURNED } from '../sim/fire';
 import { AIR_CHOICES, HERDS, PARAMS, SCENARIOS, type AirChoice } from '../sim/params';
+import { Stage } from '../sim/stage';
 import type { HerdDef } from '../sim/types';
 import type { SimInputs } from '../sim/world';
 import type { Bootstrap } from '../services/api';
@@ -190,6 +191,11 @@ async function main() {
   lookAt(null); off2(); goTo(9, 9); const late = justAsked(); off3(); lookAt(null);
   check('the 2D map and the 3D view follow the same place, each once', seq.join('; ') === '2D 5; 3D 5; 2D all; 3D all; 3D 9', seq.join('; '));
   check('a page that opens knows when a panel has just named a place', !early && late);
+  const film = {}, heard: string[] = [];
+  lookAt({ row: 1, col: 1, reach: 3 });
+  const off4 = followPlace(film, (p) => { heard.push(p ? 'place' : 'all'); }, true), first = heard.length;
+  lookAt(null); off4();
+  check('a film that begins is not stopped by a place that was named before it', first === 0 && heard.join() === 'all');
   const zoom = zoomFor(10, 600), across = (40_075_017 * Math.cos((GRID.center[1] * Math.PI) / 180)) / 512 / 2 ** zoom * 300;
   check('ten cells take half of the free part of the map, and the map never comes closer than its picture is sharp', Math.abs(across - 10 * GRID.cellMeters) < 0.01 && zoomFor(20, 600) < zoom && zoomFor(1, 5000) === 15.2, `zoom ${zoom.toFixed(1)}`);
   check('the pictures of the landscape from above are there', ['study_1024', 'study_2048', 'study_4096', 'around_1536', 'around_3072', 'far_2560'].every((f) => existsSync(`${dir}aerial/${f}.webp`)));
@@ -345,6 +351,27 @@ async function main() {
   // whoever takes the camera has it where it is, and nothing moves until they move it
   const left = [3, 14, 25.5, 29.5, 37].map((t) => reel('camera-gap', 'helicopters', t).left!);
   check('whoever takes hold of the camera has it where it is, whatever it looks at', left.every((q) => q.free && q.moved < 1 && q.turned < 0.02 && q.step < 3), `it moves by ${Math.max(...left.map((q) => q.moved)).toFixed(1)} m and turns by ${((Math.max(...left.map((q) => q.turned)) * 180) / Math.PI).toFixed(1)} degrees`);
+
+  // ---- a run waits until its 3D view is there
+  {
+    // the clock of a run beside a view that loads: when it takes its steps. said: when a part of the view arrives; there: when all of it has
+    const steps = (said: number[], there: number, until: number, pace = 420) => {
+      const stage = new Stage(), out: number[] = [];
+      for (let t = pace, i = 0, open = false; t < until;) {
+        for (; i < said.length && said[i] <= t; i++) if (i) stage.more(said[i]); else stage.loading(said[i]);
+        if (!open && said.length && t >= there) { stage.ready(); open = true; }
+        const b = stage.beat(pace, t);
+        if (b.step) out.push(t);
+        t += b.after;
+      }
+      return out;
+    };
+    const first = steps([0, 3000, 9000, 16_000], 21_000, 30_000), always = steps([], 0, 5000), mid = steps([2500, 4000], 6000, 9000), lost = steps([0, 4000, 52_000, 55_000], Infinity, 70_000), sec = (t: number) => (t / 1000).toFixed(1);
+    check('a run waits while its 3D view loads, and its first picture then gets its full time', first[0] >= 21_420 && first[0] <= 21_540, `complete after 21 s, first step after ${sec(first[0])} s`);
+    check('a view that is opened during a run holds it, and then the run goes on', mid.filter((t) => t < 2500).length === 5 && !mid.some((t) => t >= 2500 && t < 6420) && mid[5] <= 6540 && mid[6] - mid[5] === 420);
+    check('when the view is there, a run plays at its pace from the start', always.length === 11 && always.every((t, k) => t === 420 * (k + 1)));
+    check('a connection that stalls does not hold a run for ever, nor stop it again later', lost[0] >= 49_000 && lost[0] < 49_600 && lost.slice(1).every((t, k) => t - lost[k] === 420), `last part after 4 s, first step after ${sec(lost[0])} s`);
+  }
 
   console.log(`${failed ? 'FAILED' : 'OK'}: ${n - failed} of ${n} checks passed`);
   if (failed) process.exitCode = 1;

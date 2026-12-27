@@ -445,14 +445,16 @@ export default function MapCanvas({ onHover, covered, labels }: { onHover: (cell
   useEffect(() => { fireRef.current?.cover(covered); airRef.current?.cover(covered); }, [map, covered]);
 
   // ---------- the film camera of a run, while no 3D view lies over the map (film2d.ts) ----------
-  const filmRef = useRef<MapFilm | null>(null), { setFilm, setCaption, tempo } = live;
+  const filmRef = useRef<MapFilm | null>(null), { setFilm, setCaption, tempo, stage } = live;
+  // a run that is shown here waits until the map is there
+  useEffect(() => { if (map || covered || !simMode) return; stage.loading(); return () => stage.ready(); }, [map, covered, simMode, stage]);
   useEffect(() => {
     if (!map) return;
     const film = new MapFilm(map, { flights: () => ({ list: airRef.current?.now ?? [], speed: airRef.current?.speed ?? 1 }), onStop: () => setFilm(false), onBeat: (ms) => { tempo.current = ms; }, onCaption: setCaption });
     filmRef.current = film;
     if (import.meta.env.DEV) Object.assign(window, { __pyraFilm: film });
-    // a panel or a button that names a place takes the camera
-    const off = followPlace(film, () => { if (!under.current) setFilm(false); });
+    // a panel or a button that names a place takes the camera; what was named before the map was there does not
+    const off = followPlace(film, () => { if (!under.current) setFilm(false); }, true);
     return () => { off(); film.dispose(); filmRef.current = null; };
   }, [map, setFilm, setCaption, tempo]);
   useEffect(() => { filmRef.current?.set(simMode && live.frame && live.engine ? { frame: live.frame, engine: live.engine, truth: live.showTruth, over: live.tick >= live.maxTick, startUtc: live.config.start_utc } : null); }, [map, simMode, live.frame, live.engine, live.showTruth, live.tick, live.maxTick, live.config.start_utc]);

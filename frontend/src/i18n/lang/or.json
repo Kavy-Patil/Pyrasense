@@ -2337,4 +2337,6 @@
 "water plane {0} brings {1} of water":"ପାଣି ବିମାନ {0} {1} ପାଣି ଆଣେ",
 "{0} burned in this simulation":"ଏହି ସିମୁଲେସନରେ {0} ପୋଡ଼ିଲା",
 "no fire at the moment":"ଏବେ କୌଣସି ନିଆଁ ନାହିଁ",
-"aircraft stay on the ground in this comparison":"ଏହି ତୁଳନାରେ ବିମାନ ଭୂମିରେ ରହେ"}
+"aircraft stay on the ground in this comparison":"ଏହି ତୁଳନାରେ ବିମାନ ଭୂମିରେ ରହେ",
+"the simulation waits until it has loaded":"ଲୋଡ ହେବା ଯାଏ ସିମୁଲେସନ ଅପେକ୍ଷା କରିବ",
+"loading the {0}d map":"{0}D ମାନଚିତ୍ର ଲୋଡ ହେଉଛି"}

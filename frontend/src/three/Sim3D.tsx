@@ -36,7 +36,7 @@ export default function Sim3D({ labels, onLabels }: { labels: boolean; onLabels:
   // narrow map area: icon-only toolbar
   const hudRef = useRef<HTMLDivElement>(null);
   const compact = useCompact(hudRef);
-  const { film, setFilm, caption, setCaption, tempo } = sim;
+  const { film, setFilm, caption, setCaption, tempo, stage } = sim;
 
   useEffect(() => {
     const host = hostRef.current;
@@ -44,7 +44,13 @@ export default function Sim3D({ labels, onLabels }: { labels: boolean; onLabels:
     let on = true, v: View3D | null = null, seen = -1;
     setError(null);
     setLoading(0);
-    openView(host, sim.inputs, (k) => { const q = Math.round(k * 50); if (on && q !== seen) { seen = q; setLoading(q / 50); } }, () => on).then(({ view, real }) => {
+    stage.loading(); // a run waits until the view is there
+    openView(host, sim.inputs, (k) => {
+      if (!on) return;
+      stage.more();
+      const q = Math.round(k * 50);
+      if (q !== seen) { seen = q; setLoading(q / 50); }
+    }, () => on).then(({ view, real }) => {
       if (!on) { closeView(view); return; }
       v = view;
       view.onCompass = (deg) => {
@@ -62,9 +68,10 @@ export default function Sim3D({ labels, onLabels }: { labels: boolean; onLabels:
       setLandscape(real);
       setLoading(null);
       setReady((n) => n + 1);
-    }, (e: unknown) => { if (on) { setLoading(null); setError(e instanceof Error ? e.message : String(e)); } });
-    return () => { on = false; if (v) closeView(v); viewRef.current = null; tempo.current = null; };
-  }, [sim.inputs, restart, setFilm, setCaption, tempo]);
+      stage.ready();
+    }, (e: unknown) => { if (on) { stage.ready(); setLoading(null); setError(e instanceof Error ? e.message : String(e)); } });
+    return () => { on = false; stage.ready(); if (v) closeView(v); viewRef.current = null; tempo.current = null; };
+  }, [sim.inputs, restart, setFilm, setCaption, tempo, stage]);
 
   const { frame, engine, config, showTruth } = sim;
   const wind = frame?.weather ?? null;
@@ -99,7 +106,7 @@ export default function Sim3D({ labels, onLabels }: { labels: boolean; onLabels:
   return (
     <div ref={rootRef} className={`absolute inset-0 z-[5] ${loading === null ? 'bg-bg' : ''}`}>
       <div ref={hostRef} className={`absolute inset-0 overflow-hidden transition-opacity duration-300 ${loading === null ? '' : 'opacity-0 pointer-events-none'}`} aria-label="3D view of the simulated study area" role="img" />
-      {loading !== null && <Loading3D done={loading} />}
+      {loading !== null && <Loading3D done={loading} run={sim.playing && stage.waits()} />}
       {error && (
         <FreeAreaNote title="The 3D view could not start">
           This browser may not support WebGL. Switch back to the 2D map. ({error})

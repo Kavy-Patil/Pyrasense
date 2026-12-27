@@ -2337,4 +2337,6 @@
 "water plane {0} brings {1} of water":"நீர் விமானம் {0} {1} நீர் கொண்டு வருகிறது",
 "{0} burned in this simulation":"இந்தப் பாவனையில் {0} எரிந்தது",
 "no fire at the moment":"இப்போது தீ இல்லை",
-"aircraft stay on the ground in this comparison":"இந்த ஒப்பீட்டில் விமானங்கள் தரையிலேயே இருக்கின்றன"}
+"aircraft stay on the ground in this comparison":"இந்த ஒப்பீட்டில் விமானங்கள் தரையிலேயே இருக்கின்றன",
+"the simulation waits until it has loaded":"ஏற்றப்படும் வரை பாவனை காத்திருக்கும்",
+"loading the {0}d map":"{0}D வரைபடம் ஏற்றப்படுகிறது"}
