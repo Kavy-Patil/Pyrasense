@@ -32,6 +32,7 @@ import { Film } from './film';
 import { fillAt, fillRun, Flights } from './flights';
 import { Glide, KEEPS } from './glide';
 import { buildMapView } from './mapView';
+import { DRIVEN, panic, panicOf, ROOM, type Runner } from './fear';
 import { along, besideLine, builtAt, covered, flock, herdWalk, landings, lookout, mismatch, parking, speciesOf, hamlets, stray, stripOf, studyAt, trapPlace, TREE_SHAPE, xOf, zOf } from './place';
 
 declare const process: { env: Record<string, string | undefined>; exitCode?: number; cwd(): string };
@@ -170,6 +171,31 @@ async function main() {
   stray(herd, 3, 10, { tight: 0.7, going: 5, heading: 1.2 }, b);
   check('a herd on the run faces the way it goes', Math.abs(b.yaw - 1.2) < 0.2 && b.speed > 4 && b.graze === 0);
   const s1 = { ...stray(herd, 5, 10, { tight: 1, going: 0, heading: 0, still: true }, b) }, s2 = stray(herd, 5, 200, { tight: 1, going: 0, heading: 0, still: true }, q);
+  // in fear of a fire: the middle of the herd, and each animal for itself
+  {
+    const sp = speciesOf('Chital'), F3 = flock('H-1', 'Chital (spotted deer)', 24), run = panicOf(sp), place = { x: 0, z: 0 }, fire = { x: -700, z: 60 }, h: Runner = { x: -run * 7, z: 5, heading: 0.1, pace: run }, dt = 1 / 30, body = newBody(), last = new Map<number, { x: number; z: number }>();
+    // a lake on the far side
+    const dry = (x: number, z: number) => Math.hypot(x - 75, z - 20) > 26;
+    let out = 0, slow = Infinity, wet = 0, spin = 0, gone = 0, calm = 0, slip = 0, back = Infinity;
+    for (let t = 0; t < 150; t += dt) {
+      const was = h.heading; panic(h, place, fire, t, dt, run, 0.4, dry);
+      spin = Math.max(spin, Math.abs(Math.atan2(Math.sin(h.heading - was), Math.cos(h.heading - was))) / dt);
+      if (t > 9) out = Math.max(out, Math.hypot(h.x, h.z));
+      if (!dry(h.x, h.z)) wet++;
+      if (t < 12) gone = Math.max(gone, Math.hypot(h.x - fire.x, h.z - fire.z) - 700);
+      slow = Math.min(slow, h.pace / run); back = Math.min(back, Math.hypot(h.x - fire.x, h.z - fire.z));
+      for (let i = 0; i < 24; i += 5) {
+        stray(F3, i, t, { tight: 0.5, going: h.pace, heading: h.heading, alarm: 1, fear: true, spin: Math.atan2(Math.sin(h.heading - was), Math.cos(h.heading - was)) / dt }, body);
+        if (body.doing !== 'fleeing' || body.graze || body.speed < sp.walk * 2) calm++;
+        const x = h.x + body.x, z = h.z + body.z, q = last.get(i); last.set(i, { x, z });
+        // its legs go as fast as it gets on, and it faces the way it goes
+        if (q && t > 1) slip = Math.max(slip, Math.hypot((x - q.x) / dt - Math.cos(body.yaw) * body.speed, (z - q.z) / dt - Math.sin(body.yaw) * body.speed) / body.speed);
+      }
+    }
+    check('a herd near a fire runs and goes on running, away from the flames and round water', slow > 0.55 && wet === 0 && out < ROOM * 2.4 && gone > 20 && back > 600 && spin < 2.6, `never slower than ${(slow * run).toFixed(1)} m/s, within ${out.toFixed(0)} m of its place, never closer than ${back.toFixed(0)} m to a fire 700 m away`);
+    check('none of its animals feeds or walks, and their legs keep up with them', calm === 0 && slip < 0.25, `off by ${(slip * 100).toFixed(0)}% of the speed at most`);
+    check('elephants, gaur and boar run as well', ['Asian elephant', 'Gaur (Indian bison)', 'Wild boar', 'Chital (spotted deer)'].every((s) => panicOf(speciesOf(s)) > speciesOf(s).walk * 4 && panicOf(speciesOf(s)) < 9), ['Asian elephant', 'Gaur (Indian bison)', 'Wild boar', 'Chital (spotted deer)'].map((s) => `${s.split(' ')[0]} ${panicOf(speciesOf(s)).toFixed(1)} m/s`).join(', '));
+  }
   check('with reduced motion nothing wanders', s1.x === s2.x && s1.z === s2.z && s1.speed === 0);
 
   // ---- the buttons over the maps
@@ -258,7 +284,7 @@ async function main() {
   const reel = (id: string, air: AirChoice, until = Infinity, aims = true) => {
     const cfg = SCENARIOS.find((s) => s.id === id)!, run = new Engine(inputs, { ...cfg, policy: { ...cfg.policy, air: AIR_CHOICES[air] } }), dt = 1 / 30;
     const steps = Math.round(cfg.duration_min / 10), fr = run.frames, W = run.w, film = new Film(), F = new Flights(), G = new Glide(), L = new Flames(S.rows, S.cols, S.cell, (S.cols * S.cell) / 1024), hits = new Map<string, Aimed>(), o = new Orbit(el, ground, { x: S.x + 3200, z: S.z + 3200, dist: 14000, yaw: 0.25, pitch: 0.72 }), high = new Map<string, number>();
-    const out = { length: 0, there: Infinity, near: Infinity, low: Infinity, spin: 0, dash: 0, off: 0, drops: 0, filmed: 0, kinds: new Set<string>(), shots: 0, longest: 0, still: 0, words: new Set<string>(), hidden: 0, fell: Infinity, wet: Infinity, leaves: 0, crews: [] as number[], left: null as { free: boolean; moved: number; turned: number; step: number } | null, loads: [] as { id: string; kind: string; all: number; hot: number; watched: boolean; seen: number }[], close: Infinity, herds: [] as { text: string; seen: number; pixels: number }[] };
+    const out = { length: 0, there: Infinity, near: Infinity, low: Infinity, spin: 0, dash: 0, off: 0, drops: 0, filmed: 0, kinds: new Set<string>(), shots: 0, longest: 0, still: 0, words: new Set<string>(), hidden: 0, fell: Infinity, wet: Infinity, leaves: 0, crews: [] as number[], left: null as { free: boolean; moved: number; turned: number; step: number } | null, loads: [] as { id: string; kind: string; all: number; hot: number; watched: boolean; seen: number }[], close: Infinity, herds: [] as { text: string; runs: boolean; seen: number; pixels: number }[] };
     let tick = 0, now = 0, next = 0.7, since = 0, calm = 0, over = 0, first = true;
     // the vehicles at their lines, as the picture has them (atwork.ts), and the ground that is cleared for them
     const held = new Map<string, { x: number; z: number; yaw?: number; of: string }>();
@@ -276,9 +302,9 @@ async function main() {
       }
       return { at, bare };
     };
-    let posts = line(fr[0]), crew = 0, crewSeen = 0, wild = false;
+    let herdSeen = '', posts = line(fr[0]), crew = 0, crewSeen = 0, wild = false;
     const shots: string[] = [];
-    const herds = new Map<string, { x: number; z: number }>(); // they walk from cell to cell, as in the 3D view
+    const herds = new Map<string, { x: number; z: number; yaw?: number; run?: Runner }>(); // they walk from cell to cell, or run from the fire, as in the 3D view
     // the simulation goes on step by step, as on the page: it does not know yet where the fire will be
     let wetAt = Infinity, wind = { x: 0, z: 0 }, stay = W.fire.stay();
     let later = 0; // (while water falls the picture keeps its fire)
@@ -315,7 +341,16 @@ async function main() {
         return { f: q, x, y, z, ...(h && { mark: { x: h.x + S.x, z: h.z + S.z } }) };
       });
       for (let i = 0; i < sky.length; i++) for (let j = 0; j < i; j++) if (!sky[i].f.away && !sky[j].f.away) out.close = Math.min(out.close, Math.hypot(sky[i].x - sky[j].x, sky[i].y - sky[j].y, sky[i].z - sky[j].z));
-      for (const h of f.herds) { const x = xOf(S, h.col), z = zOf(S, h.row), p = herds.get(h.id) ?? { x, z }; herds.set(h.id, herdWalk(p, { x, z }, dt, film.now === 'herd' && film.subject === h.id, h.state === 'fleeing')); }
+      for (const h of f.herds) {
+        const x = xOf(S, h.col), z = zOf(S, h.row), p = herds.get(h.id) ?? { x, z }, on = film.now === 'herd' && film.subject === h.id, fire = { x: xOf(S, ign?.col ?? 0), z: zOf(S, ign?.row ?? 0) }, lit = !!ign && shown > ign.at_min;
+        const scared = !!ign && lit && (h.state === 'fleeing' || (h.state === 'displaced' && Math.hypot(fire.x - p.x, fire.z - p.z) < DRIVEN) || (on && !!p.run)), run = panicOf(speciesOf(h.species));
+        if (!scared) { herds.set(h.id, herdWalk(p, { x, z }, dt, on, false)); continue; }
+        const r: Runner = p.run ?? { x: p.x, z: p.z, heading: Math.atan2(p.z - fire.z, p.x - fire.x), pace: run };
+        if (on && herdSeen !== h.id) { const a = Math.atan2(z - fire.z, x - fire.x); r.x = x - Math.cos(a) * run * 7; r.z = z - Math.sin(a) * run * 7; r.heading = a; r.pace = run; }
+        if (on || Math.hypot(x - r.x, z - r.z) < ROOM * 2.2) panic(r, { x, z }, fire, now, dt, run, 0.3, () => true); else Object.assign(r, herdWalk(r, { x, z }, dt, false, true));
+        herds.set(h.id, { x: r.x, z: r.z, yaw: r.heading, run: r });
+      }
+      herdSeen = film.now === 'herd' ? film.subject : '';
       const scene = film.see({
         frame: f, minute: shown, over: tick === steps, truth: true, ignitions: run.ignitions, startUtc: cfg.start_utc, arrival: W.fire.arrival, stay, wet: W.drops.length ? W.fire.outAt : null,
         rows: S.rows, cols: S.cols, cell: S.cell, at: (r, c) => ({ x: xOf(S, c), z: zOf(S, r) }), spread: (who) => speciesOf(f.herds.find((h) => h.id === who)!.species).spread, tall: (who) => tallOf(f.herds.find((h) => h.id === who)!.species), open: (x, z) => trunksNear(region, x, z, 26).length < 9, moved: (who) => posts.at.get(who) ?? herds.get(who), from: (x, z, dist, half, want, turn) => lookout(region, posts.bare, x, z, dist, half, want, turn), sky, pace: F.speed, late: F.until(wetAt) < G.goal, pours: F.pours, behind: G.behind, wide: 1, ground,
@@ -357,8 +392,8 @@ async function main() {
         // how many of them are in the picture, and how tall is one there (of 800 pixels)?
         const h = f.herds.find((q) => q.id === film.subject)!, at = herds.get(h.id)!, F2 = flock(h.id, h.species, h.group_size), b = newBody(), many = F2.animals.length;
         let inside2 = 0;
-        F2.animals.forEach((_, i) => { stray(F2, i, now, { tight: 0.45, going: 0, heading: 0 }, b); const x = at.x + b.x - e.x, z = at.z + b.z - e.z, y = ground(at.x + b.x, at.z + b.z) + 0.5 - e.y; if ((x * v.x + y * v.y + z * v.z) / Math.hypot(x, y, z) > Math.cos(0.42)) inside2++; });
-        if (cut || !out.herds.length || out.herds[out.herds.length - 1].text !== film.caption) out.herds.push({ text: film.caption, seen: inside2 / many, pixels: (tallOf(h.species) / l) * (800 / (2 * Math.tan(0.3665))) });
+        F2.animals.forEach((_, i) => { stray(F2, i, now, at.run ? { tight: 0.5, going: at.run.pace, heading: at.run.heading, fear: true } : { tight: 0.45, going: 0, heading: 0 }, b); const x = at.x + b.x - e.x, z = at.z + b.z - e.z, y = ground(at.x + b.x, at.z + b.z) + 0.5 - e.y; if ((x * v.x + y * v.y + z * v.z) / Math.hypot(x, y, z) > Math.cos(0.42)) inside2++; });
+        if (cut || !out.herds.length || out.herds[out.herds.length - 1].text !== film.caption) { if (process.env.FILM_LOG) console.log(`   ${film.caption}: ${inside2} of ${many} in the picture from ${l.toFixed(0)} m, ${at.run ? 'they run' : 'calm'}, ${Math.hypot(at.x - o.focus.x, at.z - o.focus.z).toFixed(1)} m beside its middle`); out.herds.push({ text: film.caption, runs: !!at.run, seen: inside2 / many, pixels: (tallOf(h.species) / l) * (800 / (2 * Math.tan(0.3665))) }); }
       }
       if (cut) { if (crew > 0) out.crews.push(crewSeen / crew); if (crew > 0 && process.env.FILM_LOG) console.log(`   crew seen ${crewSeen} of ${crew} pictures`); crew = crewSeen = 0; }
       if (film.now === 'crew' && !o.flying) {
@@ -401,7 +436,7 @@ async function main() {
   }
   {
     const all = [...some, none].flatMap((r) => r.herds);
-    check('animals are filmed from close by: one sees what they do', all.length >= 5 && all.every((h) => h.seen > 0.55 && h.pixels > 24), `${all.length} pictures of herds, at least ${(100 * Math.min(...all.map((h) => h.seen))).toFixed(0)}% of the animals in them, ${Math.min(...all.map((h) => h.pixels)).toFixed(0)} to ${Math.max(...all.map((h) => h.pixels)).toFixed(0)} pixels tall`);
+    check('animals are filmed from close by: one sees what they do', all.length >= 5 && all.every((h) => h.seen > (h.runs ? 0.4 : 0.5) && h.pixels > 24) && all.filter((h) => h.runs).length >= 5, `${all.length} pictures of herds, ${all.filter((h) => h.runs).length} of them on the run (a big herd streams through the picture), at least ${(100 * Math.min(...all.map((h) => h.seen))).toFixed(0)}% of the animals in them, ${Math.min(...all.map((h) => h.pixels)).toFixed(0)} to ${Math.max(...all.map((h) => h.pixels)).toFixed(0)} pixels tall`);
   }
   check('it moves all the time, but nothing jerks or whirls', [...some, none].every((r) => r.still < 0.5 && r.spin < 2.45 && r.dash < 5.6 && r.off === 0), `turns at most ${((Math.max(...[...some, none].map((r) => r.spin)) * 180) / Math.PI).toFixed(0)} degrees a second, stands for at most ${Math.max(...[...some, none].map((r) => r.still)).toFixed(1)} s, ${[...some, none].reduce((n, r) => n + r.off, 0)} pictures beside the thing, ${Math.max(...[...some, none].map((r) => r.dash)).toFixed(1)} picture widths a second`);
   check('no picture lasts longer than 17 seconds, and each run has several kinds', some.every((r) => r.longest < 17 && r.kinds.size >= 3) && none.shots >= 3, `${list((r) => r.shots)} pictures`);

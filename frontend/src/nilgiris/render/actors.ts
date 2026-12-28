@@ -92,7 +92,7 @@ export class Actors {
     s.at = this.now;
     // what it does of its own accord
     const L = s.life, M = mannerOf(id, m.gait), N = this.mind, fast = b.air > 0 ? Infinity : 0.85 * Math.sqrt(9.81 * m.rig.hip * size), runs = b.speed > fast, worried = b.alert > 0.5;
-    N.graze = b.graze; N.rest = b.rest; N.alert = b.alert; N.speed = b.speed; N.air = b.air; N.run = fast; N.yaw = s.yaw; N.worry = b.worry; N.eye = flat < 9 + 16 * high ? Math.atan2(-dz, -dx) : NaN; N.body = reach * 0.5; N.free = foot ? this.room : null;
+    N.graze = b.graze; N.rest = b.rest; N.alert = b.alert; N.speed = b.speed; N.air = b.air; N.run = fast; N.yaw = s.yaw; N.worry = b.worry; N.fear = b.doing === 'fleeing'; N.eye = flat < 9 + 16 * high ? Math.atan2(-dz, -dx) : NaN; N.body = reach * 0.5; N.free = foot ? this.room : null;
     this.here.x = b.x; this.here.z = b.z; this.here.r = wide;
     const D = this.still ? null : live(L, M, N, dt, this.rate > 4), own = D ? D.graze : b.graze, steps = D ? D.speed : 0;
     // turning: a real animal needs a second or two, and walks while it turns
@@ -129,7 +129,7 @@ export class Actors {
     s.x = b.x; s.z = b.z; s.y = y0;
     p.x = dx; p.y = y0 - e.y; p.z = dz; p.yaw = s.yaw; p.size = size; p.speed = v; p.phase = s.phase;
     p.graze = s.graze; p.rest = s.rest; p.alert = s.alert; p.bend = s.bend; p.bank = b.bank;
-    if (this.still) { p.look = p.nod = p.lean = p.perk = p.heat = p.flag = p.wag = p.act = 0; } else show(L, M, p, runs, worried);
+    if (this.still) { p.look = p.nod = p.lean = p.perk = p.heat = p.flag = p.wag = p.fear = p.act = 0; } else show(L, M, p, runs, worried, N.fear && b.speed > 0.12);
     p.t = (this.still ? 0 : this.now) + seed * 60; p.seed = seed;
     this.ball.center.set(dx, dy, dz); this.ball.radius = reach + 0.3;
     const seen = this.frustum.intersectsSphere(this.ball), shadow = d < 150 && b.air < 60;

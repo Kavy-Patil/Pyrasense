@@ -308,7 +308,8 @@ export class Wildlife {
         if (at > l.t0 + 0.01) { l.until = at; l.t1 = Math.min(l.t1, at); if (at < l.t0 + duration(l.len, l.speed)) l.t1 = l.t0 + duration(l.len, l.speed); out.push(l); }
         x = px; z = pz; t = Math.max(at, l.t0); held = hold;
         const q = this.away(g, x, z, b, expected(b, t, t + 1800) + 350, K + j) ?? [x, z];
-        const quick = sp.air ? sp.run : Math.min(sp.run * 0.45, 4.2), f = leg(q[0], q[1], 0, 0, quick, 900 + 1200 * u, sp.air ? 'roosting' : 'watching');
+        // (they run, an elephant as well: walking would not look like fear)
+        const quick = sp.air ? sp.run : Math.min(sp.run, Math.max(4.2, Math.min(6, sp.run * 0.5))), f = leg(q[0], q[1], 0, 0, quick, 900 + 1200 * u, sp.air ? 'roosting' : 'watching');
         f.flee = true;
         if (f.until > end) { f.until = Math.max(end, f.t1 + 1); f.stay = f.until - f.t1; }
         out.push(f); x = q[0]; z = q[1]; t = f.until;

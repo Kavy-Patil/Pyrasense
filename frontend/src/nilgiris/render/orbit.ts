@@ -27,6 +27,8 @@ export class Orbit {
   want: View;
   /** the animal that is followed, if any */
   subject: (() => Subject | null) | null = null;
+  /** Something that may run off: the view goes along with it until somebody moves the ground or flies elsewhere. Unlike a subject it leaves the view as free as before. */
+  along: (() => { x: number; z: number } | null) | null = null; private went: { x: number; z: number } | null = null;
   /** The view that somebody else wants at every moment (the film camera, three/film.ts). A flight ends in it, then the camera follows it. Whoever takes hold of the camera ends that. */
   guide: (() => View) | null = null;
   readonly eye = new THREE.Vector3();
@@ -129,6 +131,7 @@ export class Orbit {
   }
   /** Moves the ground by screen pixels. */
   private slide(px: number, py: number) {
+    this.along = null;
     const w = this.want, k = (2 * w.dist * Math.tan((this.fov * Math.PI) / 360)) / Math.max(1, this.el.clientHeight), f = k / Math.max(0.28, Math.sin(Math.max(0.05, w.pitch))), s = Math.sin(w.yaw), c = Math.cos(w.yaw);
     this.put(w.x + c * px * k - s * py * f, w.z + s * px * k + c * py * f);
   }
@@ -163,6 +166,7 @@ export class Orbit {
 
   /** Flies to another view: out, across and in again, as one smooth movement. */
   fly(to: Partial<View>, seconds?: number) {
+    this.along = null; this.went = null;
     const a = this.now, s = this.subject?.() ?? null, b: View = { ...this.want, y: undefined, ...to };
     if (s) { b.x = s.x; b.z = s.z; }
     b.x = clamp(b.x, this.bounds[0], this.bounds[2]); b.z = clamp(b.z, this.bounds[1], this.bounds[3]); b.dist = clamp(b.dist, 2, this.far); b.pitch = clamp(b.pitch, LOW, HIGH); b.yaw = a.yaw + wrap(b.yaw - a.yaw);
@@ -183,6 +187,9 @@ export class Orbit {
   }
 
   update(dt: number) {
+    const o = this.along?.() ?? null;
+    if (o && this.went) { const x = o.x - this.went.x, z = o.z - this.went.z; for (const v of [this.now, this.want, ...(this.flight ? [this.flight.to] : [])]) { v.x += x; v.z += z; } }
+    this.went = o && { x: o.x, z: o.z };
     const s = this.subject?.() ?? null, G = this.guide?.() ?? null, n = this.now, w = this.want, k = 1 - Math.exp(-dt * 11), was = { ...n, y: this.y };
     if (s && this.last && !this.flight) { n.x += s.x - this.last.x; n.z += s.z - this.last.z; }
     this.last = s ? { ...s } : null;

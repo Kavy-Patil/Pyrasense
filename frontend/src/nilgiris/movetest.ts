@@ -102,6 +102,13 @@ async function main() {
   check('at every moment of a walk a foot holds the ground', grip.every((q) => q.v < 0.45), `worst ${list(grip)} of its speed`);
   const deer = models.find((m) => m.id === 'chital')!, race = watch(deer, 0.2, 40, () => ({ speed: 9 }));
   check('a deer in full flight leaps, lays its ears back and lifts its tail', race.acts.has(ACT.leap) && race.p.perk < -0.9 && race.p.flag === 1);
+  {
+    // in fear of a fire: ears back, tail up, the head thrown round to the fire and forward again; an elephant spreads its ears and lifts its trunk
+    const N: Now = { graze: 0, rest: 0, alert: 1, speed: 8, air: 0, run: 3, yaw: 0, worry: 3.0, eye: NaN, fear: true, body: 1, free: null }, run2 = (id: string, gait: Model['gait'], secs = 40) => { const M = mannerOf(id, gait), L = newLife(0.41), p = newPose(); let far2 = 0, ahead = 0, k = 0, leaps = 0; for (let i = 0; i < secs * 30; i++) { live(L, M, N, DT, false); show(L, M, p, true, false, true); if (i < 60) continue; k++; far2 = Math.max(far2, Math.abs(p.look)); if (Math.abs(p.look) < 0.25) ahead++; if (p.act === ACT.leap && p.at < DT * 1.5) leaps++; } return { p, far2, ahead: ahead / k, leaps }; };
+    const c = run2('chital', 'ungulate'), e = run2('elephant_cow', 'elephant');
+    check('an animal in fear lays its ears back, lifts its tail and looks back at the fire for moments', c.p.perk < -0.9 && c.p.flag >= 0.7 && c.p.fear > 0.95 && c.far2 > 0.5 && c.ahead > 0.4 && c.leaps >= 3, `head round to ${((c.far2 * 180) / Math.PI).toFixed(0)} degrees, ahead ${(c.ahead * 100).toFixed(0)}% of the time, ${c.leaps} leaps in 40 s`);
+    check('an elephant in fear spreads its ears and lifts its trunk', e.p.perk > 0.5 && e.p.fear > 0.95 && e.p.flag >= 0.7);
+  }
   check('birds in the air beat their wings now and then', models.filter((m) => FLIES.has(m.gait)).every((m) => quiet.find((q) => q.m === m)!.s.acts.has(ACT.flap)));
 
   // ---- when it does not fit

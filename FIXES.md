@@ -254,6 +254,21 @@ second for a moment (120 before). They also found two mistakes of this work: an 
 than its water flies. Looked at picture by picture: the default run in a narrow and in a wide window, *Dry wind*, a village and a ranger's
 post. Not tried: a real phone.
 
+## 13. Animals that run in fear (28 Dec 2026)
+
+| Problem | Fix |
+|---|---|
+| A fleeing herd ran for about four seconds on the picture, then stood, walked or fed with the fire still close | it runs as long as the fire is near (`three/fear.ts`): within 1 km of flames, or within 2.6 km when the fire has driven it away |
+| Herds near a fire that the simulation still or again calls normal moved as if nothing had happened | on the picture they are afraid as well; their state in labels, alerts and results is unchanged |
+| Running looked like a fast walk in formation, elephants only walked | each animal dashes, falls back and swerves, and its legs follow the way it really takes; ears back, tails up, more leaps, heads thrown round to the fire, elephants with spread ears and lifted trunk; elephants run at 5.4 m/s |
+| A running herd would have left the view of the **Animals** button | the view goes along until somebody moves the map |
+
+The simulation and its results are the same.
+
+Checks: `fire3d:test` 65 (3 new), `move:test` 19 (2 new). One was set anew: of a herd on the run at least 40 % of the animals must be in the
+picture (55 % before), because 24 deer at full speed are wider than the picture. Looked at picture by picture: the default run in a narrow window
+(boar, gaur), *Two fires* (elephants), *Ridge fire* (deer), and deer on the animals page. Not tried: a real phone.
+
 ## Changed files
 
 - `backend/app/services/sim/fire.py`, `replan.py`, `response.py`, `params.py` (`ENGINE_VERSION` 1.2)
@@ -303,6 +318,9 @@ post. Not tried: a real phone.
 - 28 Dec, crews that work: new in `frontend/src/` `three/crew.ts`, `three/atwork.ts`, `three/crewtest.ts` and in `nilgiris/render/` `puppet.ts`,
   `joints.ts`, `gear.ts`; changes in `three/` (`film.ts`, `landscape.ts`, `place.ts`, `placetest.ts`), `nilgiris/doused.ts`, `nilgiris/render/`
   (`burn.ts`, `orbit.ts`, `spray.ts`, `things.ts`), `package.json`, `.gitignore`; the same guides
+- 28 Dec, animals in fear: new `frontend/src/three/fear.ts`; changes in `three/` (`landscape.ts`, `film.ts`, `place.ts`, `placetest.ts`),
+  `nilgiris/` (`wildlife.ts`, `movetest.ts`), `nilgiris/render/` (`actors.ts`, `life.ts`, `orbit.ts`, `rig.ts`); `DEBUG_GUIDE.md`,
+  `frontend/README.md`, `docs/AIRCRAFT.md`
 - 22 Dec, documents: `README.md`, `DEBUG_GUIDE.md`, `DESIGN.md`, `THIRD_PARTY_NOTICES.md`, `docs/DATA_PLAN.md`,
   `frontend/README.md`
 - `FIXES.md` (this file)

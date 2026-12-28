@@ -61,12 +61,14 @@ export interface Pose {
   lean: number; perk: number; heat: number;
   /** tail raised in alarm, and swishing, 0 to 1 */
   flag: number; wag: number;
+  /** it runs for its life, 0 to 1: an elephant raises its trunk then */
+  fear: number;
   /** a moment of its own (ACT in life.ts), seconds since it began, share of it that is over, how much of it can be seen, and its side (1: z above 0) */
   act: number; at: number; k: number; much: number; side: number;
   t: number; seed: number;
 }
 /** Somebody who stands and does nothing. */
-export const newPose = (): Pose => ({ x: 0, y: 0, z: 0, yaw: 0, size: 1, slopeX: 0, slopeZ: 0, speed: 0, phase: 0, graze: 0, rest: 0, alert: 0, look: 0, nod: 0, bend: 0, bank: 0, lean: 0, perk: 0, heat: 0, flag: 0, wag: 0, act: 0, at: 0, k: 0, much: 1, side: 1, t: 0, seed: 0 });
+export const newPose = (): Pose => ({ x: 0, y: 0, z: 0, yaw: 0, size: 1, slopeX: 0, slopeZ: 0, speed: 0, phase: 0, graze: 0, rest: 0, alert: 0, look: 0, nod: 0, bend: 0, bank: 0, lean: 0, perk: 0, heat: 0, flag: 0, wag: 0, fear: 0, act: 0, at: 0, k: 0, much: 1, side: 1, t: 0, seed: 0 });
 
 export const MAX_BONES = 40;
 const Q = new Float64Array(MAX_BONES * 4);
@@ -466,7 +468,7 @@ const REACH = [0.30, 0.12, 0.0, -0.12, -0.75], CURL = [0.7, 0.3, -0.9, -2.2, -3.
 
 /** Elephant's trunk: swings with the walk; while feeding it reaches down, curls round a tuft and brings it to the mouth. */
 function trunk(r: Rig, p: Pose, move: number, w: number) {
-  const c = (p.t / 7.5 + p.seed * 7) % 1, wind = p.act === ACT.reach ? M.e : 0;
+  const c = (p.t / 7.5 + p.seed * 7) % 1, wind = Math.max(p.act === ACT.reach ? M.e : 0, p.fear * smooth(0.15, 0.7, 0.5 + 0.5 * Math.sin(p.t * 0.9 + p.seed * 40)));
   // dust: down, a pinch of it, and in one go over the head
   const d = p.act === ACT.dust ? p.k : 0, over = p.much * smooth(0.44, 0.58, d) * (1 - smooth(0.74, 0.98, d)), pinch = p.much * smooth(0.26, 0.4, d) * (1 - smooth(0.42, 0.54, d)), down = p.much * smooth(0, 0.2, d) * (1 - smooth(0.28, 0.42, d));
   const own = 1 - Math.min(1, wind + over + pinch + down), g = p.graze * own;

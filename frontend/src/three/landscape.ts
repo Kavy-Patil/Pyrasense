@@ -34,6 +34,7 @@ import { Glide, KEEPS } from './glide';
 import { Flights, lakeOf, type Flight, type Look } from './flights';
 import { AtWork } from './atwork';
 import type { Crew } from './crew';
+import { AFRAID, DRIVEN, panic, panicOf, ROOM, type Runner } from './fear';
 import { along, besideLine, flock, glade, hamlets, herdWalk, landings, lookout, mismatch, parking, runOf, stray, stripOf, studyAt, trapPlace, xOf, zOf, type BuiltLine, type Flock, type Hamlet } from './place';
 import type { GroundLabel, GroundLine, MapHerd, MapViewState, SpreadTimes, View3D, ViewState } from './scene3d';
 
@@ -54,7 +55,9 @@ type H = HerdView | MapHerd;
 interface UnitNow { v: U; x: number; z: number; tx: number; tz: number; px: number; pz: number; yaw: number; set: boolean; crew: number }
 interface HerdNow { v: H; f: Flock; x: number; z: number; tx: number; tz: number; vx: number; vz: number; heading: number; set: boolean; no: number;
   /** how close they stand together; the camera is with them; they wait for it at the start of their run, and run; how frightened they are, 0 to 1 */
-  tight: number; shown: boolean; holds: boolean; runs: boolean; alarm: number }
+  tight: number; shown: boolean; holds: boolean; runs: boolean; alarm: number;
+  /** they are afraid of the fire, and how fast they run then */
+  scared: boolean; pace: number; spin: number }
 /** What the picture remembers of an aircraft: its height above the sea, smoothed, and the swing of its bucket. */
 interface Hover { y: number; sx: number; sz: number; px: number; pz: number; poured: number }
 interface Trap { x: number; z: number; yaw: number; post: boolean; y: number }
@@ -316,9 +319,9 @@ export class Landscape implements View3D {
     for (const v of list) {
       seen.add(v.id);
       let h = this.herds.get(v.id);
-      if (!h || h.v.species !== v.species || h.f.animals.length !== Math.max(1, Math.round(v.group_size))) { h = { v, f: flock(v.id, v.species, v.group_size), x: 0, z: 0, tx: 0, tz: 0, vx: 0, vz: 0, heading: 0, set: false, no: this.herdNo++, tight: 1, shown: false, holds: false, runs: false, alarm: 0 }; this.herds.set(v.id, h); }
+      if (!h || h.v.species !== v.species || h.f.animals.length !== Math.max(1, Math.round(v.group_size))) { h = { v, f: flock(v.id, v.species, v.group_size), x: 0, z: 0, tx: 0, tz: 0, vx: 0, vz: 0, heading: 0, set: false, no: this.herdNo++, tight: 1, shown: false, holds: false, runs: false, alarm: 0, scared: false, pace: 0, spin: 0 }; this.herds.set(v.id, h); }
       h.v = v; { const p = this.clearing(v.row, v.col); h.tx = p.x; h.tz = p.z; }
-      if (!h.set || (Math.hypot(h.tx - h.x, h.tz - h.z) > 1500 && !this.watches(v.id))) { h.x = h.tx; h.z = h.tz; h.vx = h.vz = 0; h.heading = (v.heading_deg - 90) * DEG; h.set = true; }
+      if (!h.set || (Math.hypot(h.tx - h.x, h.tz - h.z) > 1500 && !this.watches(v.id) && !(h.scared && this.orbit && Math.hypot(h.x - this.orbit.eye.x, h.z - this.orbit.eye.z) < 160))) { h.x = h.tx; h.z = h.tz; h.vx = h.vz = 0; h.heading = (v.heading_deg - 90) * DEG; h.set = true; }
     }
     for (const id of this.herds.keys()) if (!seen.has(id)) this.herds.delete(id);
   }
@@ -358,7 +361,9 @@ export class Landscape implements View3D {
     this.herdAt = (this.herdAt + 1) % all.length;
     const h = all[this.herdAt], sun = this.world.frame.u.uSun.value as THREE.Vector3;
     this.touched = true; this.roam(false);
-    this.orbit.fly({ x: h.x, z: h.z, dist: 9 + h.f.sp.spread * 1.7, pitch: 0.17, yaw: Math.atan2(-sun.x, sun.z) + 0.75 });
+    this.orbit.fly({ x: h.x, z: h.z, dist: 9 + h.f.sp.spread * 1.7, pitch: h.scared ? 0.4 : 0.17, yaw: Math.atan2(-sun.x, sun.z) + 0.75 });
+    this.chased = h.v.id;
+    this.orbit.along = () => { const q = this.herds.get(h.v.id); return q ? { x: q.x, z: q.z } : null; }; // (a herd that is afraid runs off)
     return `${h.v.id}, ${h.v.species}`;
   }
 
@@ -404,7 +409,7 @@ export class Landscape implements View3D {
     const scene = D.see({
       frame: this.frame, minute: this.glide.shown, over: this.over, truth: this.showHerds, ignitions: this.ignitions, startUtc: this.startUtc,
       arrival: sp.arrival, stay: sp.stay, wet: sp.wet, rows: S.rows, cols: S.cols, cell: S.cell, at: (row, col) => ({ x: xOf(S, col), z: zOf(S, row) }),
-      moved: (id) => { const u = this.units.get(id); return u ? (this.work.focus(id) ?? { x: u.px, z: u.pz }) : this.herds.get(id); }, from: (x, z, dist, half, want, turn) => lookout(this.world.region, this.bare, x, z, dist, half, want, turn), spread: (id) => this.herds.get(id)?.f.sp.spread ?? 20, ready: (id) => !!this.herds.get(id)?.f.animals.every((a) => this.world.herd.model(a.look.id)), tall: (id) => { const a = this.herds.get(id)?.f.animals[0]; return a ? (this.world.herd.model(a.look.id)?.h ?? 1) * a.size : 1; }, open: (x, z) => trunksNear(this.world.region, x, z, 26).length < 9,
+      moved: (id) => { const u = this.units.get(id); if (u) return this.work.focus(id) ?? { x: u.px, z: u.pz }; const h = this.herds.get(id); return h && { x: h.x, z: h.z, ...(h.scared ? { yaw: h.heading } : {}) }; }, from: (x, z, dist, half, want, turn) => lookout(this.world.region, this.bare, x, z, dist, half, want, turn), spread: (id) => this.herds.get(id)?.f.sp.spread ?? 20, ready: (id) => !!this.herds.get(id)?.f.animals.every((a) => this.world.herd.model(a.look.id)), tall: (id) => { const a = this.herds.get(id)?.f.animals[0]; return a ? (this.world.herd.model(a.look.id)?.h ?? 1) * a.size : 1; }, open: (x, z) => trunksNear(this.world.region, x, z, 26).length < 9,
       sky: this.sky.map((q) => { const h = this.aims.get(q.f.v.id); return h ? { ...q, mark: { x: h.x + S.x, z: h.z + S.z } } : q; }), pace: this.flights.speed, late: this.wet.length > 0 && this.flights.until(this.wet[0].at) < this.glide.goal, pours: this.flights.pours, behind: this.glide.behind, wide: Math.min(2.1, Math.max(1, 0.74 / this.room.y, 0.86 / (this.world.cam.aspect * this.room.x))), ground: (x, z) => this.world.region.height(x, z),
     });
     if (this.still) {
@@ -679,9 +684,10 @@ export class Landscape implements View3D {
     } else h.poured = 0;
   }
   /** Branches and grass give way in front of animals and crews that the film shows from close by, and in front of the place where water lands. */
+  private chased = '';
   private uncover(dt: number) {
-    const o = this.orbit!, F = this.world.flora, c = F.clear.value as THREE.Vector4, D = this.director, herd = this.filming && D.now === 'herd' && o.nears > 0.45, crew = this.filming && D.now === 'crew' && o.nears > 0.45, drop = this.filming && D.now === 'air' && D.lands, now = herd || crew || drop;
-    if (now) { this.gap = herd ? Math.min(7, 3 + (this.herds.get(D.subject)?.f.sp.spread ?? 6) * 0.35) : crew ? 9 : 11; F.low.value = herd || crew ? 0.9 : 0.01; }
+    const o = this.orbit!, F = this.world.flora, c = F.clear.value as THREE.Vector4, D = this.director, runs = !this.filming && !!o.along && o.nears > 0.45 ? this.herds.get(this.chased) : undefined, id = runs?.scared ? this.chased : D.subject, herd = (this.filming && D.now === 'herd' && o.nears > 0.45) || !!runs?.scared, crew = this.filming && D.now === 'crew' && o.nears > 0.45, drop = this.filming && D.now === 'air' && D.lands, now = herd || crew || drop;
+    if (now) { this.gap = herd ? Math.min(7, 3 + (this.herds.get(id)?.f.sp.spread ?? 6) * 0.35) : crew ? 9 : 11; F.low.value = herd || crew ? 0.9 : 0.01; }
     this.open += ((now ? 1 : 0) - this.open) * smooth(now ? 2.4 : 4, dt);
     if (this.open < 0.02) { c.set(0, 0, -1, 0); return; }
     const x = o.focus.x - o.eye.x, y = o.focus.y - o.eye.y, z = o.focus.z - o.eye.z, n = Math.hypot(x, y, z);
@@ -726,33 +732,43 @@ export class Landscape implements View3D {
   };
   /** The film camera is with this herd. */
   private watches(id: string) { return this.filming && this.director.now === 'herd' && this.director.subject === id; }
+  private runner: Runner = { x: 0, z: 0, heading: 0, pace: 0 };
+  /** Animals can run there: no water, and not too steep. */
+  private dry = (x: number, z: number) => { if (this.world.region.shoreAt(x, z) > -4) return false; const g = this.world.region.base(x, z); return g.dx * g.dx + g.dz * g.dz < 0.75; };
   private animals(dt: number, focal: number, pins: Pin[]) {
     const w = this.world, A = this.actors, e = w.frame.eye, R = w.region;
     A.coarse = this.filming && this.director.now === 'herd' ? 0.45 : 1;
     A.begin(w.cam, focal, this.real, dt, 1, this.cut);
     if (this.showHerds) for (const h of this.herds.values()) {
-      // the camera is on its way to a herd that flees: it comes running into the picture, stops at its place and looks back
-      const seen = this.watches(h.v.id), flees = h.v.state === 'fleeing', run = runOf(h.f.sp);
+      // whoever is near the flames is afraid, whatever the simulation calls its state, and runs as long as that lasts; whoever is on the
+      // picture does so until the end of it: the simulation is hours ahead by then
+      const near = this.spread && !this.still ? this.fireBy(h) : null;
+      h.scared = !this.still && !h.f.sp.air && (h.v.state === 'fleeing' || (!!near && Math.hypot(near.x - h.x, near.z - h.z) < (h.v.state === 'displaced' ? DRIVEN : AFRAID) * (h.scared ? 1.25 : 1)) || (h.scared && h.shown && this.watches(h.v.id)));
+      // the camera is on its way to a herd that flees: it comes running into the picture
+      const seen = this.watches(h.v.id), flees = h.v.state === 'fleeing' || h.scared, run = h.scared ? panicOf(h.f.sp) : runOf(h.f.sp);
       if (seen && !h.shown && flees && !this.still) {
         const f = this.fireBy(h), a = f ? Math.atan2(h.tz - f.z, h.tx - f.x) : h.heading;
-        let far = run * 4.4;
+        let far = run * (h.scared ? 7 : 4.4);
         while (far > 4 && R.shoreAt(h.tx - Math.cos(a) * far, h.tz - Math.sin(a) * far) > -6) far *= 0.6;
-        h.x = h.tx - Math.cos(a) * far; h.z = h.tz - Math.sin(a) * far; h.vx = h.vz = 0; h.heading = a; h.holds = h.runs = true;
+        h.x = h.tx - Math.cos(a) * far; h.z = h.tz - Math.sin(a) * far; h.vx = h.vz = 0; h.heading = a; h.pace = h.scared ? run : 0; h.holds = !h.scared; h.runs = true;
       }
       h.shown = seen;
       if (!seen) h.holds = h.runs = false; else if (h.holds && this.orbit!.nears > 0.66) h.holds = false;
       if (h.runs && !h.holds && Math.hypot(h.tx - h.x, h.tz - h.z) < 1.5) h.runs = false;
       h.alarm = flees || h.runs ? 1 : h.alarm * Math.exp(-dt / 11);
-      const { x: nx, z: nz } = h.holds ? h : herdWalk(h, { x: h.tx, z: h.tz }, dt, seen, flees || h.runs, run), q = smooth(6, dt);
+      // (close to the camera they run all the way; far away they keep up with the simulation, which moves on by hundreds of metres a step)
+      const away = Math.hypot(h.tx - h.x, h.tz - h.z), own = h.scared && (seen || away < ROOM * 2.2 || Math.hypot(h.x - e.x, R.base(h.x, h.z).y - e.y, h.z - e.z) < 160);
+      if (own) { this.runner.x = h.x; this.runner.z = h.z; this.runner.heading = h.heading; this.runner.pace = h.pace; const was = h.heading; panic(this.runner, { x: h.tx, z: h.tz }, this.fireBy(h), this.real, dt, run, h.no * 0.37 + 0.1, this.dry); h.heading = this.runner.heading; h.pace = this.runner.pace; h.spin = turn(was, h.heading) / Math.max(dt, 1e-3); } else h.pace = 0;
+      const { x: nx, z: nz } = own ? this.runner : h.holds ? h : herdWalk(h, { x: h.tx, z: h.tz }, dt, seen, flees || h.runs, run), q = smooth(6, dt);
       h.vx += ((nx - h.x) / Math.max(dt, 1e-3) - h.vx) * q; h.vz += ((nz - h.z) / Math.max(dt, 1e-3) - h.vz) * q; h.x = nx; h.z = nz;
       const going = Math.hypot(h.vx, h.vz);
-      if (going > 0.4) h.heading += turn(h.heading, Math.atan2(h.vz, h.vx)) * smooth(4, dt);
+      if (going > 0.4 && !own) h.heading += turn(h.heading, Math.atan2(h.vz, h.vx)) * smooth(4, dt);
       // on the way, when something disturbs them and for the camera they stand closer together; nobody is moved at once
-      h.tight += (Math.min(seen ? 0.42 : 1, h.v.state === 'aggregated' || h.v.state === 'disturbed' ? 0.62 : going > 0.4 ? 0.7 : 1) - h.tight) * smooth(1.1, dt);
+      h.tight += (Math.min(seen ? (h.scared ? 0.5 : 0.42) : 1, h.v.state === 'aggregated' || h.v.state === 'disturbed' ? 0.62 : going > 0.4 ? 0.7 : 1) - h.tight) * smooth(1.1, dt);
       const y = R.base(h.x, h.z).y, d = Math.hypot(h.x - e.x, y - e.y, h.z - e.z), st = HERD_STATE[h.v.state], size = w.herd.model(h.f.animals[0].look.id)?.h ?? 0.8;
-      const fire = h.v.state === 'normal' ? null : this.fireBy(h);
+      const fire = h.v.state === 'normal' && !h.scared ? null : this.fireBy(h);
       if (d - h.f.sp.spread * 4 < A.sight(size * 2)) h.f.animals.forEach((an, i) => {
-        const b = stray(h.f, i, this.real, { tight: h.tight, going, heading: h.heading, still: this.still, alarm: h.alarm }, this.body);
+        const b = stray(h.f, i, this.real, { tight: h.tight, going: own ? h.pace : going, heading: h.heading, still: this.still, alarm: h.alarm, fear: h.scared, spin: own ? h.spin : 0 }, this.body);
         b.x += h.x; b.z += h.z;
         if (fire) b.worry = Math.atan2(fire.z - b.z, fire.x - b.x);
         if (R.shoreAt(b.x, b.z) < -1) A.put(h.no * 64 + i, an.look.id, an.size, (an.seed % 9973) / 9973, b);

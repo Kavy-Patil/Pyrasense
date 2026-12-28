@@ -31,6 +31,8 @@ export interface Manner {
   feeds: readonly [number, number]; looks: readonly [number, number]; steps: number;
   /** a tail that goes up when it runs away or is worried, 0 to 1; how much it swishes otherwise */
   flag: number; wag: number;
+  /** its ears when it runs in fear: -1 laid back, 1 spread */
+  ears?: number;
 }
 const base: Manner = { every: [1.8, 5], quick: 5, far: 0.9, does: [[shake, 1], [scratch, 1], [groom, 1]], pause: [7, 17], feeds: [7, 17], looks: [1.6, 4], steps: 0.8, flag: 0, wag: 0.35 };
 const make = (o: Partial<Manner>): Manner => ({ ...base, ...o });
@@ -41,7 +43,7 @@ const BY_GAIT: Record<Gait, Manner> = {
   pig: make({ every: [1.2, 3.2], quick: 6, far: 0.6, does: [[scent, 2], [shake, 1.6], [scratch, 0.8]], pause: [6, 14], feeds: [8, 18], looks: [1.1, 2.6], steps: 1.3, flag: 0.9, wag: 0.9 }),
   carnivore: make({ every: [1.6, 4.6], quick: 5.5, far: 1.05, does: [[groom, 2.2], [scent, 2], [nose, 2.2], [scratch, 1.3], [stretch, 1.3], [shake, 1]], pause: [4, 11], steps: 0, flag: 0, wag: 0.45 }),
   bear: make({ every: [1.5, 4], quick: 3.8, far: 0.8, does: [[scent, 2.6], [nose, 1.8], [scratch, 1.6], [shake, 1.4], [rise, 1.1]], pause: [6, 14], feeds: [8, 18], looks: [2, 4.5], steps: 1, wag: 0 }),
-  elephant: make({ every: [2.8, 7], quick: 2, far: 0.42, does: [[dust, 2.6], [reach, 2.2], [toss, 1.2]], pause: [6, 15], feeds: [14, 30], looks: [3, 7], steps: 1.3, flag: 0.3, wag: 0.8 }),
+  elephant: make({ every: [2.8, 7], quick: 2, far: 0.42, does: [[dust, 2.6], [reach, 2.2], [toss, 1.2]], pause: [6, 15], feeds: [14, 30], looks: [3, 7], steps: 1.3, flag: 0.3, wag: 0.8, ears: 0.7 }),
   low: make({ every: [1.4, 3.6], quick: 5, far: 0.7, does: [[shake, 2.4], [scratch, 1], [scent, 1]], pause: [5, 12], feeds: [6, 14], looks: [1, 2.6], steps: 0.5 }),
   slink: make({ every: [0.7, 2.2], quick: 11, far: 0.95, does: [[nose, 2.6], [rise, 2], [groom, 1.6], [scratch, 1.2], [shake, 0.8]], pause: [3, 8], steps: 0, wag: 0.3 }),
   bound: make({ every: [0.6, 2], quick: 13, far: 0.9, does: [[groom, 2], [scent, 2], [shake, 1]], pause: [3.5, 9], feeds: [4, 9], looks: [1.2, 3], steps: 0.35, wag: 0.5 }),
@@ -87,12 +89,16 @@ export interface Life {
   perk: number; heat: number; swish: number;
   /** head on the ground while it lies, 0 to 1 */
   doze: number;
+  /** in fear: 1 while it looks back at the fire, and seconds until that changes */
+  back: number; dart: number;
+  /** how much of the fear can be seen, 0 to 1 */
+  fear: number;
   /** metres per second at which its legs move */
   pace: number;
 }
 /** seed: 0 to 1, its own. */
 export function newLife(seed: number): Life {
-  const L: Life = { r: Math.floor(seed * 4294967295) >>> 0, look: 0, nod: 0, vl: 0, vn: 0, toL: 0, toN: 0, until: 0, up: 0, bite: 0, act: ACT.none, at: 0, long: 1, side: 1, next: 0, much: 0, ox: 0, oz: 0, gx: 0, gz: 0, wait: 0, turn: 0, lean: 0, toLean: 0, shift: 0, perk: 0, heat: 0, swish: 0, doze: 0, pace: 0 };
+  const L: Life = { r: Math.floor(seed * 4294967295) >>> 0, look: 0, nod: 0, vl: 0, vn: 0, toL: 0, toN: 0, until: 0, up: 0, bite: 0, act: ACT.none, back: 0, dart: seed, fear: 0, at: 0, long: 1, side: 1, next: 0, much: 0, ox: 0, oz: 0, gx: 0, gz: 0, wait: 0, turn: 0, lean: 0, toLean: 0, shift: 0, perk: 0, heat: 0, swish: 0, doze: 0, pace: 0 };
   // everybody is somewhere in the middle of something
   L.until = chance(L) * 2; L.bite = chance(L) * 9; L.next = 1 + chance(L) * 9; L.wait = chance(L) * 9; L.shift = chance(L) * 6; L.swish = -chance(L) * 5; L.toLean = chance(L) * 2 - 1;
   return L;
@@ -110,6 +116,8 @@ export interface Now {
   run: number;
   /** its own direction, that of something it worries about, and that of the viewer when he is close (NaN: none), radians on the map */
   yaw: number; worry: number; eye: number;
+  /** it runs for its life */
+  fear?: boolean;
   /** metres from chest to tail: a step is measured by that */
   body: number;
   /** its foot would find ground there: dry, no trunk in the way */
@@ -121,7 +129,7 @@ const out: Doing = { graze: 0, speed: 0 };
 
 /** One moment later: dt real seconds. calm: the clock races, and nobody does anything but go where he has to. */
 export function live(L: Life, M: Manner, n: Now, dt: number, calm: boolean): Doing {
-  const walks = n.speed > 0.12, runs = n.speed > n.run, lies = n.rest > 0.5, feeds = n.graze > 0.5 && !walks, worried = n.alert > 0.5 && !walks, flies = n.air > 0;
+  const walks = n.speed > 0.12, runs = n.speed > n.run, fear = !!n.fear && walks, lies = n.rest > 0.5, feeds = n.graze > 0.5 && !walks, worried = n.alert > 0.5 && !walks, flies = n.air > 0;
   out.speed = 0; out.graze = n.graze;
   if (calm) {
     L.look *= Math.exp(-dt * 5); L.nod *= Math.exp(-dt * 5); L.vl = L.vn = 0; if (L.act && (L.much -= dt * 4) <= 0) L.act = ACT.none; L.up = 0; L.lean *= Math.exp(-dt * 3); L.ox *= Math.exp(-dt); L.oz *= Math.exp(-dt); L.gx = L.ox; L.gz = L.oz; L.turn *= Math.exp(-dt * 3); L.doze = 0; L.perk = runs ? -1 : 0;
@@ -135,7 +143,7 @@ export function live(L: Life, M: Manner, n: Now, dt: number, calm: boolean): Doi
     const stop = (walks && !runs && !WALKING.has(L.act)) || (runs && L.act !== leap) || (!runs && L.act === leap);
     L.much = clamp(L.much + (stop ? -4 : 8) * dt, 0, 1);
     if (L.at >= L.long || (stop && L.much === 0)) { L.act = ACT.none; L.next = from(L, M.pause) * (worried ? 0.6 : 1); }
-  } else if ((L.next -= dt) <= 0) {
+  } else if ((L.next -= fear ? dt * 2.4 : dt) <= 0) {
     const may = (a: Act) => (runs ? a === leap : a === leap ? false : flies ? a === flap : walks ? WALKING.has(a) : lies ? LYING.has(a) : worried ? WORRIED.has(a) : feeds ? a !== nose && a !== scent : true);
     let sum = 0;
     for (const [a, w] of M.does) if (may(a)) sum += worried && a === stamp ? w * 3 : w;
@@ -163,8 +171,10 @@ export function live(L: Life, M: Manner, n: Now, dt: number, calm: boolean): Doi
     if (!Number.isNaN(n.worry) && u < (worried || runs ? 0.72 : 0.3) && !runs) { L.toL = clamp(wrap(n.yaw - n.worry), -M.far, M.far); L.toN = 0.06; } else if (!Number.isNaN(n.eye) && u > 0.68 && !(feeds && !high) && !runs) { L.toL = clamp(wrap(n.yaw - n.eye), -M.far, M.far); L.toN = 0.03; L.until = Math.max(L.until, 1.6); } else if (lies && u < 0.3) { L.toL = 0; L.doze = 1; L.until = 5 + 9 * chance(L); } else L.toL = chance(L) < (walks ? 0.55 : 0.22) ? 0 : (chance(L) * 2 - 1) * F;
   }
   // (it turns the head quickly and stops without swinging past)
-  [L.look, L.vl] = glide(L.look, L.vl, runs ? 0 : L.toL, 2 / M.quick, dt);
-  [L.nod, L.vn] = glide(L.nod, L.vn, runs ? 0 : L.toN - (lies ? L.doze * 0.62 : 0), 2.6 / M.quick + (L.doze ? 0.5 : 0), dt);
+  // (in fear it throws its head round to the fire for a moment, and looks ahead again)
+  if (fear && (L.dart -= dt) <= 0) { L.back = L.back ? 0 : 1; L.dart = L.back ? 0.35 + 0.35 * chance(L) : 0.7 + 1.9 * chance(L); L.toL = L.back && !Number.isNaN(n.worry) ? clamp(wrap(n.yaw - n.worry), -M.far, M.far) * 0.9 : (chance(L) - 0.5) * 0.35; }
+  [L.look, L.vl] = glide(L.look, L.vl, runs && !fear ? 0 : L.toL, (fear ? 1.3 : 2) / M.quick, dt);
+  [L.nod, L.vn] = glide(L.nod, L.vn, runs || fear ? (fear ? -0.08 : 0) : L.toN - (lies ? L.doze * 0.62 : 0), 2.6 / M.quick + (L.doze ? 0.5 : 0), dt);
 
   // ---- a few steps to the next tuft, or for no reason at all
   if (walks || lies || flies || !M.steps) { L.gx = L.ox; L.gz = L.oz; L.wait = Math.max(L.wait, 2); L.turn *= Math.exp(-dt * 1.5); } else {
@@ -183,7 +193,8 @@ export function live(L: Life, M: Manner, n: Now, dt: number, calm: boolean): Doi
   // ---- weight, ears, tail, breath
   if ((L.shift -= dt) <= 0) { L.shift = 3 + 8 * chance(L); L.toLean = L.toLean > 0 ? -0.4 - 0.6 * chance(L) : 0.4 + 0.6 * chance(L); }
   L.lean += ((walks || lies || out.speed > 0 ? 0 : L.toLean) - L.lean) * (1 - Math.exp(-dt * 1.3));
-  L.perk += ((runs ? -1 : worried || high || !Number.isNaN(n.worry) ? 1 : 0) - L.perk) * (1 - Math.exp(-dt * 5));
+  L.perk += ((fear ? M.ears ?? -1 : runs ? -1 : worried || high || !Number.isNaN(n.worry) ? 1 : 0) - L.perk) * (1 - Math.exp(-dt * 5));
+  L.fear += ((fear ? 1 : 0) - L.fear) * (1 - Math.exp(-dt * 2.5));
   L.heat += ((runs ? 1 : 0) - L.heat) * (1 - Math.exp(-dt / (runs ? 5 : 14)));
   if (L.swish > 0) { L.swish -= dt; if (L.swish <= 0) L.swish = -(1.5 + 6 * chance(L)) / (0.3 + M.wag); } else { L.swish += dt; if (L.swish >= 0) L.swish = 0.7 + 1.4 * chance(L); }
   return out;
@@ -196,8 +207,9 @@ const glide = (p: number, v: number, to: number, time: number, dt: number): [num
 export const legs = (L: Life, v: number, dt: number) => (L.pace += (v - L.pace) * (1 - Math.exp(-dt * (v > L.pace ? 14 : 5))));
 
 /** Hands it on to the skeleton. */
-export function show(L: Life, M: Manner, p: Pose, runs: boolean, worried: boolean) {
+export function show(L: Life, M: Manner, p: Pose, runs: boolean, worried: boolean, fear = false) {
   p.look = L.look; p.nod = L.nod; p.lean = L.lean; p.perk = L.perk; p.heat = L.heat;
-  p.flag = M.flag * (runs ? 1 : worried ? 0.4 : 0); p.wag = L.swish > 0 ? M.wag * Math.min(1, L.swish * 2.5) : 0;
+  p.fear = L.fear;
+  p.flag = fear ? Math.max(M.flag, 0.7) : M.flag * (runs ? 1 : worried ? 0.4 : 0); p.wag = L.swish > 0 ? M.wag * Math.min(1, L.swish * 2.5) : 0;
   p.act = L.act; p.at = L.at; p.k = L.act ? clamp(L.at / L.long, 0, 1) : 0; p.much = L.much; p.side = L.side;
 }

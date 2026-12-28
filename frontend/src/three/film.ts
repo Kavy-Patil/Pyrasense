@@ -30,7 +30,7 @@ export interface FilmAircraft {
 /** works: it builds a line; holds: it guards a finished one. x, z: where its people and its machine are at work. */
 export interface FilmUnit { id: string; name: string; kind: UnitKind; /** the way a bulldozer pushes, radians */ yaw?: number; x: number; z: number; works: boolean; holds: boolean }
 /** stirs: something has driven it away or keeps it from resting. */
-export interface FilmHerd { id: string; text: string; x: number; z: number; spread: number; /** metres: height of a grown one */ tall: number; flees: boolean; stirs: boolean }
+export interface FilmHerd { id: string; text: string; x: number; z: number; spread: number; /** metres: height of a grown one */ tall: number; flees: boolean; stirs: boolean; /** the way they run in fear, radians */ yaw?: number }
 
 /** What there is to film. */
 export interface FilmScene {
@@ -302,7 +302,9 @@ export class Film {
       const p = this.shoot('herd', h.x, h.z, h.spread, s);
       // its middle, or one of its sides, from as close by as the trees allow
       for (const [far, sides] of [[1, 1], [1.4, 5], [2.2, 5]]) for (const [i, j] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].slice(0, sides)) {
-        const dx = i * h.spread * 0.45, dz = j * h.spread * 0.45, dist = HERD(h.tall) * far * Math.min(1.5, s.wide), o = s.from(h.x + dx, h.z + dz, dist, Math.min(6, 2 + h.spread * 0.3), p.yaw, 0.35);
+        // (whoever runs is seen from in front, coming towards the camera, which moves along)
+        const front = h.yaw === undefined ? p.yaw : Math.atan2(-Math.cos(h.yaw), Math.sin(h.yaw)) + 0.7 * (wrap(p.yaw - Math.atan2(-Math.cos(h.yaw), Math.sin(h.yaw))) > 0 ? 1 : -1);
+        const dx = i * h.spread * 0.45, dz = j * h.spread * 0.45, dist = (h.yaw === undefined ? HERD(h.tall) : Math.max(HERD(h.tall) * 0.88, h.spread * 2.1)) * far * Math.min(1.5, s.wide), o = s.from(h.x + dx, h.z + dz, dist, Math.min(6, 2 + h.spread * 0.3), front, 0.35);
         if (!o) continue;
         this.seen.set(`h${h.id}`, this.clock);
         return { ...p, id: h.id, x: h.x + dx, z: h.z + dz, long: 9, turn: 0.045, yaw: o.yaw, tilt: o.pitch, far: dist, dx, dz, text: h.text };

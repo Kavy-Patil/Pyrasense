@@ -205,13 +205,21 @@ const ease = (t: number) => { const k = Math.min(1, Math.max(0, t)); return k * 
 /**
  * What one animal does at second t, relative to the middle of its herd (x east, z south, metres): it grazes or looks up, and
  * now and then walks a few steps to another spot. going: speed of the whole herd on the screen, heading: its direction. alarm: 0 to 1,
- * something has just frightened them: nobody feeds then.
+ * something has just frightened them: nobody feeds then. fear: they run for their lives, each a little for itself.
  */
-export function stray(f: Flock, i: number, t: number, o: { tight: number; going: number; heading: number; still?: boolean; alarm?: number }, out: Body): Body {
+export function stray(f: Flock, i: number, t: number, o: { tight: number; going: number; heading: number; still?: boolean; alarm?: number; fear?: boolean; /** radians a second by which the herd turns */ spin?: number }, out: Body): Body {
   const sp = f.sp, s = f.animals[i].seed, P = 26 + 36 * roll(s, 1, 331), u = (o.still ? 0 : t) / P + roll(s, 2, 331) * 9, k = Math.floor(u), at = (u - k) * P, a = seat(f, i, k), b = seat(f, i, k + 1), len = Math.hypot(b[0] - a[0], b[1] - a[1]) * o.tight, v = Math.max(sp.walk * 0.62, len / (P * 0.55)), time = len / v + 1.4;
   out.air = 0; out.bank = 0; out.worry = NaN; out.hidden = false; out.sit = false; out.graze = out.rest = out.alert = 0;
   const q = ease(at / time), run = Math.min(1, Math.max(0, (o.going - 0.25) / 0.5));
   out.x = (a[0] + (b[0] - a[0]) * q) * o.tight; out.z = (a[1] + (b[1] - a[1]) * q) * o.tight;
+  if (o.fear && run > 0.5 && !o.still) {
+    // in fear: they dash forwards, fall back and swerve; where each looks and how fast its legs go follows from the way it really takes
+    const far = Math.min(1.9, sp.spread * o.tight * 0.3, sp.run < 5 ? 0.7 : 9), w1 = 0.8 + 0.5 * roll(s, 5, 331), w2 = 1.25 + 0.8 * roll(s, 7, 331), p1 = roll(s, 6, 331) * 9, p2 = roll(s, 8, 331) * 9, c = Math.cos(o.heading), n = Math.sin(o.heading);
+    const along = far * Math.sin(t * w1 + p1), side = 0.75 * far * Math.sin(t * w2 + p2), m = at / time, dq = m < 1 ? (6 * m * (1 - m) * o.tight) / time : 0, sx = (b[0] - a[0]) * dq, sz = (b[1] - a[1]) * dq, va = far * w1 * Math.cos(t * w1 + p1) + sx * c + sz * n - (o.spin ?? 0) * side, vs = 0.75 * far * w2 * Math.cos(t * w2 + p2) - sx * n + sz * c + (o.spin ?? 0) * along, v2 = Math.max(o.going * 0.4, o.going + va);
+    out.x += c * along - n * side; out.z += n * along + c * side;
+    out.yaw = o.heading + Math.atan2(vs, v2); out.speed = Math.hypot(v2, vs); out.alert = 1; out.doing = 'fleeing';
+    return out;
+  }
   if (run > 0.5) {
     // the herd is on its way: everybody goes along, faces that way and keeps the head up
     // (each a little for itself: it swerves, falls back and catches up)

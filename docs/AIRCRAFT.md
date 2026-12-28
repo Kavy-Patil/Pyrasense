@@ -180,7 +180,8 @@ see, so that a run takes half a minute to a minute and a half. Whoever takes the
   over the map can therefore be up to 45 minutes behind the number in the status strip for a few seconds.
 - Smoke between the camera and an aircraft is drawn thinner.
 - A herd stands on the most open ground of its cell. While the camera is with it, the animals keep closer together and walk or run at the
-  speed of real ones; a herd that flees comes running into the picture. Afterwards it catches up with the simulation.
+  speed of real ones; herds near the fire run in
+  fear the whole time, also when the simulation has them at rest again. Afterwards they catch up with the simulation.
 - Vehicles drive to a new place at the speed of the picture, and one that is watched from close by finishes where it is first.
 - It looks for a side from which a crew or a herd can be seen between the trees, and leaves out those that cannot be seen. Branches in
   front of animals, crews and the place where water lands give way, and at night the camera gets more light for animals.
@@ -214,7 +215,7 @@ The position of each aircraft at every step is **not** saved. The seed and the s
 |---|---|
 | `npm run air:test` (39 checks) | Water on the fire against a slow calculation of its own; no jumps, no speeding, a whole trip between two loads, enough fuel, no drops in the dark or in strong wind; only reported fires; every litre counted once; without aircraft the same results as engine 1.2; every run has aircraft unless they are switched off; without aiming the picture pours only where the simulation does, also with two fires far apart, and nobody flies through anybody |
 | `npm run db:test` (3 of its 54 checks) | Results, settings, events and the comparison are saved with the right units |
-| `npm run fire3d:test` (17 of its 62 checks) | The two lakes are where the engine says, everybody fills up over open water, the plane has room to scoop, and the helicopters land on dry, open, gentle ground. The others play whole runs with the film camera at 30 pictures a second over the real land: it is at the fire before it starts, stays above the trees, never jerks, shows crews that can really be seen and aircraft while their water falls, and stays where it is when somebody takes it. Every load is followed to the ground: at most one in ten may land beside the flames, and the camera has to see it land |
+| `npm run fire3d:test` (17 of its 65 checks) | The two lakes are where the engine says, everybody fills up over open water, the plane has room to scoop, and the helicopters land on dry, open, gentle ground. The others play whole runs with the film camera at 30 pictures a second over the real land: it is at the fire before it starts, stays above the trees, never jerks, shows crews that can really be seen and aircraft while their water falls, and stays where it is when somebody takes it. Every load is followed to the ground: at most one in ten may land beside the flames, and the camera has to see it land |
 
 To see whether the tests notice mistakes, the code was broken on purpose in ten ways, one at a time: eight in the engine, two in the
 picture. `air:test` failed all ten times.

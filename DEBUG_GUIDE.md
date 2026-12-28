@@ -37,10 +37,10 @@ Then open http://127.0.0.1:5173.
 | `npm run air:test` | 39 checks pass. Aircraft on the real database: water against a slow calculation of its own, no jumps or speeding, fuel, daylight and wind limits, only reported fires, every litre counted once, without aircraft the same end states as engine 1.2, and on the maps nobody flies through anybody. `node .airtest/airtest.js trace dry-wind both` prints one run, `compare 40` the table of `docs/AIRCRAFT.md` |
 | `npm run grid:test` | 76 checks pass, on 64×64, 40×90 and 100×72 maps with deliberately messy data, both plain 3D views included |
 | `npm run wildlife:test` | 37 checks pass. The animals page's simulation on the real map of the Nilgiris |
-| `npm run move:test` | 17 checks pass. How all 64 animal models move: no foot slides, no head jumps, nobody stands like a statue, each does what its kind does |
+| `npm run move:test` | 19 checks pass. How all 64 animal models move: no foot slides, no head jumps, nobody stands like a statue, each does what its kind does |
 | `npm run crew:test` | 25 checks pass. People and vehicles at a fire: hands on their tools, rakes that reach the ground, wheels that do not skid, a bulldozer that pushes and backs up, water of a hose that lands where it is aimed at |
 | `npm run lang:check` | All 11 language files are complete (1 line each), then a list of what still shows in English |
-| `npm run fire3d:test` | 62 checks pass. The realistic 3D view shows what the simulation says, the buttons over the maps go where they say, warnings stay readable in a crowd, and the film camera is at the fire in time, stays above the trees, shows what its caption says, and sees water land on flames; a run waits until its map is there (about 12 seconds) |
+| `npm run fire3d:test` | 65 checks pass. The realistic 3D view shows what the simulation says, the buttons over the maps go where they say, warnings stay readable in a crowd, and the film camera is at the fire in time, stays above the trees, shows what its caption says, and sees water land on flames; a run waits until its map is there (about 12 seconds) |
 
 These were run on this machine on 2026-12-20, from a fresh unzip of the previous zip with identical code. Since then only this guide and two README lines changed, and `backend/pyrasense.db` was added to the zip.
 
