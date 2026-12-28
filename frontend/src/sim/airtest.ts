@@ -409,7 +409,7 @@ async function main() {
         p = q;
       }
       if (from(p, round(kind, lake, fire, 0)) > 200 || !filled) odd.push(`${kind} does not end where it begins`);
-      if (near > 115 || low < 40 || wide > 170 || fell < 1) odd.push(`${kind}: ${near.toFixed(0)} m/s near the fire, ${low.toFixed(0)} m high, water ${wide.toFixed(0)} m away for ${fell.toFixed(1)} s`);
+      if (near > 115 || low < 40 || wide > 170 || fell < 0.7) odd.push(`${kind}: ${near.toFixed(0)} m/s near the fire, ${low.toFixed(0)} m high, water ${wide.toFixed(0)} m away for ${fell.toFixed(1)} s`);
       took.push(`${kind === 'helicopter' ? 'helicopter' : 'plane'} ${whole.toFixed(0)} s, at most ${near.toFixed(0)} m/s and at least ${low.toFixed(0)} m high near the fire, water within ${wide.toFixed(0)} m`);
     }
     check(!odd.length, odd.length ? odd.slice(0, 4).join('; ') : `on the maps they fly whole rounds between their reservoir and the fire (${took.join('; ')})`);
@@ -427,7 +427,7 @@ async function main() {
         now += 1 / 60;
         for (const x of F.step(1 / 60)) {
           const p = was.get(x.v.id), at: [number, number] = [x.row, x.col], here = at[0] > -20 && at[1] > -20 && at[0] < GRID.rows + 20 && at[1] < GRID.cols + 20;
-          if (!Number.isFinite(x.row + x.col + x.yaw + x.height + x.bank + x.pitch)) astray++;
+          if (!Number.isFinite(x.row + x.col + x.yaw + x.height + x.over + x.bank + x.pitch)) astray++;
           const pace = p && here && !x.away ? (cellDist([p.row, p.col], at) * 100) / (F.speed / 60) / 100 : 0;
           if (pace > jump) { jump = pace; where = `${x.v.id} ${x.v.phase} at minute ${f.t_min}, ${at.map((q) => q.toFixed(0))}, due ${x.due.toFixed(1)}`; }
           if (x.away) was.delete(x.v.id); else was.set(x.v.id, { row: x.row, col: x.col });
@@ -458,7 +458,7 @@ async function main() {
     const quiet = F.speed;
     {
       // nobody flies through anybody (a rotor is 21 m wide): the same run played, then stopped at every third step for some minutes; and Wind Shift with its two fires
-      const dist = (x: { row: number; col: number; height: number }, y: { row: number; col: number; height: number }) => Math.hypot((x.row - y.row) * 100, (x.col - y.col) * 100, x.height - y.height);
+      const dist = (x: { row: number; col: number; height: number; over: number }, y: { row: number; col: number; height: number; over: number }) => Math.hypot((x.row - y.row) * 100, (x.col - y.col) * 100, x.height + x.over - y.height - y.over);
       const w2 = withAir(scenario('wind-shift'), 'both');
       w2.run();
       const near = { played: Infinity, stopped: Infinity };

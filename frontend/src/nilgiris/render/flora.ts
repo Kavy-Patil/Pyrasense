@@ -153,11 +153,11 @@ void main() {
   // twigs right in front of the lens, or between it and the animal being followed, dissolve
   float shut = 1.0 - smoothstep(0.35, 1.1, dist);
   if (uClear.w > 0.0) {
-    float along = clamp(dot(vRel, uClear.xyz), 0.0, uClear.w), part = along / uClear.w, r = 0.35 + uBody * 0.95 * part;
-    vec3 q = vRel - uClear.xyz * along;
-    // a stem goes from top to bottom, not just the piece that is in the way
-    if (!leaf) q.y *= 0.12;
-    shut = max(shut, (1.0 - smoothstep(r, r * 1.5 + 0.25, length(q))) * step(along, uClear.w - 0.35 * uBody));
+    // a stem goes from top to bottom or not at all, wherever it stands in the way: no stumps
+    float level = max(length(uClear.xz), 0.05), whole = leaf ? uClear.w : uClear.w * level;
+    float along = clamp(leaf ? dot(vRel, uClear.xyz) : dot(vRel.xz, uClear.xz / level), 0.0, whole), part = along / whole, r = 0.35 + uBody * 0.95 * part;
+    float off = leaf ? length(vRel - uClear.xyz * along) : length(vRel.xz - uClear.xz / level * along);
+    shut = max(shut, (1.0 - smoothstep(r, r * 1.5 + 0.25, off)) * step(along, whole - 0.35 * uBody));
   }
   if (shut > 0.0 && g < shut) discard;
   vec4 t = texture(uLeaf, vUv);
@@ -471,6 +471,8 @@ export class Flora {
   readonly clear = { value: new THREE.Vector4(0, 0, -1, 0) };
   /** height of the watched animal */
   readonly body = { value: 1 };
+  /** the same for the grass: how high the animal stands in it */
+  readonly low = { value: 1 };
   /** animals near the eye, which press bushes down: x, z (relative to the eye), half width, ... */
   guests: number[] = [];
   private frustum = new THREE.Frustum();

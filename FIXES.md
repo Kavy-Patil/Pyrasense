@@ -202,6 +202,58 @@ The engine and its results are the same.
 Checks: `fire3d:test` 58 (5 new). In a browser with an empty cache and a slowed-down line: a first visit with Run pressed at once, in 3D
 and at phone size; a missing file; changing to 2D, to 3D, pause and "To end" while it loads. Not tried: a real phone.
 
+## 11. Water that lands on the flames, and animals that live (28 Dec 2026)
+
+Measured on the version before: of 14 helicopter loads on the picture 13 landed beside the fire, about 1 % of the water hit flames, and
+the plane's load came down some 400 m away. The aircraft poured over the middle of a 100 m cell; the flames are a thin line somewhere in it.
+
+| Problem | Fix |
+|---|---|
+| Water fell beside the fire | aircraft aim at flames that stand on the picture at the minute the water lands (`three/aim.ts`, `nilgiris/flames.ts`), on both maps |
+| The front ran away under the falling water, or went out a second before it landed, when the simulation took its next step | the clock of the picture nearly stands still while water falls (`three/glide.ts`), and the picture keeps its fire until the water is down |
+| Nothing happened where the water landed | flames go down there, the ground is wet and it steams (`nilgiris/doused.ts`) |
+| The camera flew on with the aircraft and left before the water was down | it goes down with the water and stays with the flames |
+| Animals that stood or fed did not move for many seconds, and none of them ever turned its head | every animal has a small life of its own (`nilgiris/render/life.ts`): it looks about, lifts its head between two bites, steps to the next tuft, shifts its weight and does what its kind does |
+| The peacock's train stood up in the air while it fed, a hare stretched like a tent at every slow hop, monkeys and reptiles were statues, feet snapped back when a small animal stopped | corrected in `rig.ts` and `actors.ts` |
+| In the film of the default run no animal could be seen: 56 m away, between treetops | herds stand on open ground, the camera goes close and branches give way; a herd that flees comes running in |
+
+The simulation and its results are the same: all of this is on the picture only. `docs/AIRCRAFT.md` section 6 lists what is done for the picture.
+
+Checks: `move:test` (new, 17), `fire3d:test` 62 (4 new). Fifteen runs with helicopters and a plane (five scenarios, three seeds each), every
+drop of water followed to the ground:
+
+| | Loads | Beside the fire | Water on flames: helicopters | Water on flames: plane |
+|---|---:|---:|---:|---:|
+| Before | 58 | 48 | 11 % | 1 % |
+| Now | 65 | 0 | 87 % | 65 % |
+| Now, played at double speed | 52 | 2 | 76 % | 57 % |
+
+The plane hits less, because its strip of water is straight and the edge of a fire is not. The sum that says where flames stand was compared
+with what the graphics card draws: over 1,573 burning pixels it is off by half a percent on average. Watched in 3D and in 2D, in a narrow and
+in a wide window, and eight kinds of animals on their own page. Not tried: a real phone.
+
+## 12. Crews that work (28 Dec 2026)
+
+Fire engines, the bulldozer and all people were fixed models: they stood where the simulation put them and did not move while it burned.
+
+| Problem | Fix |
+|---|---|
+| People stood like statues | they have joints now (`nilgiris/render/puppet.ts`, `joints.ts`): they rake, saw, dig, beat out flames, hold the hose, point, wave, talk, use the radio, walk and run (15 movements), with their feet on the ground and their hands on the tool |
+| The fire engine only stood there | wheels turn and steer, blue and red lights flash, a hose lies on the ground, two people hold it, and its water lands on flames within reach (`three/crew.ts`, `atwork.ts`) |
+| The bulldozer only stood there | it pushes earth in front of its blade, lifts it, backs up and starts again, with running tracks, exhaust, dust and an amber light |
+| Vehicles jumped to a new place | they drive there; whoever is watched from close by finishes where they are first |
+| In the film crews were small figures far below | the camera goes as close as 14 to 30 m, to a bulldozer from the front, and branches give way; engine and bulldozer are both shown in a run that has them |
+| Water was missed because a crew was on the picture just then | the film leaves for an aircraft in time, and does not begin with a crew when water is about to fall |
+| The camera swung up to 4 km high on its way from a crew to an aircraft | it stays lower, and it does not set off for one that is too far away to be reached in time |
+
+The simulation and its results are the same. Measured in a headless browser on this laptop, the crews cost about 1 ms a picture (8 without, 9 with them, seen from close by).
+
+Checks: `crew:test` (new, 25), `fire3d:test` still 62. Three of those were set anew because crews now take their part of the film: a run may last
+up to 100 seconds (95 before), at least 6 loads of water must be on the picture over all runs (8 before), and the camera may turn by 140 degrees a
+second for a moment (120 before). They also found two mistakes of this work: an arm that jumped up while waving, and a hose that aimed further
+than its water flies. Looked at picture by picture: the default run in a narrow and in a wide window, *Dry wind*, a village and a ranger's
+post. Not tried: a real phone.
+
 ## Changed files
 
 - `backend/app/services/sim/fire.py`, `replan.py`, `response.py`, `params.py` (`ENGINE_VERSION` 1.2)
@@ -243,6 +295,14 @@ and at phone size; a missing file; changing to 2D, to 3D, pause and "To end" whi
 - 27 Dec, a run waits for its map: new `frontend/src/sim/stage.ts`; changes in `sim/SimProvider.tsx`, `three/` (`Sim3D.tsx`, `hud.tsx`,
   `open.ts`, `placetest.ts`), `command/` (`CommandApp.tsx`, `goTo.ts`), `components/maps/` (`MapCanvas.tsx`, `MapTools.tsx`),
   `i18n/lang/` (two new texts in each file); `DEBUG_GUIDE.md`, `frontend/README.md`, `docs/AIRCRAFT.md`, `docs/DESIGN_COMMAND_CENTRE.md`
+- 28 Dec, water on the flames and livelier animals: new in `frontend/src/` `three/aim.ts`, `three/glide.ts`, `nilgiris/flames.ts`, `nilgiris/doused.ts`,
+  `nilgiris/noise.ts`, `nilgiris/movetest.ts` and `nilgiris/render/life.ts`; changes in `three/` (`flights.ts`, `film.ts`, `landscape.ts`, `place.ts`,
+  `placetest.ts`), `nilgiris/` (`wildlife.ts`, `view.ts`), `nilgiris/render/` (`rig.ts`, `actors.ts`, `blaze.ts`, `burn.ts`, `flora.ts`, `maps.ts`,
+  `orbit.ts`, `spray.ts`, `world.ts`), `components/maps/` (`airLayer.ts`, `film2d.ts`, `fireLayer.ts`, `MapCanvas.tsx`), `sim/airtest.ts`,
+  `package.json`, `.gitignore`; `README.md`, `DEBUG_GUIDE.md`, `frontend/README.md`, `docs/AIRCRAFT.md`, `docs/DESIGN_COMMAND_CENTRE.md`
+- 28 Dec, crews that work: new in `frontend/src/` `three/crew.ts`, `three/atwork.ts`, `three/crewtest.ts` and in `nilgiris/render/` `puppet.ts`,
+  `joints.ts`, `gear.ts`; changes in `three/` (`film.ts`, `landscape.ts`, `place.ts`, `placetest.ts`), `nilgiris/doused.ts`, `nilgiris/render/`
+  (`burn.ts`, `orbit.ts`, `spray.ts`, `things.ts`), `package.json`, `.gitignore`; the same guides
 - 22 Dec, documents: `README.md`, `DEBUG_GUIDE.md`, `DESIGN.md`, `THIRD_PARTY_NOTICES.md`, `docs/DATA_PLAN.md`,
   `frontend/README.md`
 - `FIXES.md` (this file)

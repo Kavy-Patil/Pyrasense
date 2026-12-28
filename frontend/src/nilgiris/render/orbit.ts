@@ -96,6 +96,8 @@ export class Orbit {
   /** Height of the point looked at when it is on the ground. */
   private above(v: View) { return this.ground(v.x, v.z) + Math.min(1.5, v.dist * 0.12); }
   get flying() { return !!this.flight; }
+  /** Share of the flight that is over, 1 when there is none. */
+  get nears() { return this.flight ? this.flight.t : 1; }
   /** Ends a guided view where it is. */
   release() { this.land(); this.guide = null; }
 
@@ -166,7 +168,8 @@ export class Orbit {
     b.x = clamp(b.x, this.bounds[0], this.bounds[2]); b.z = clamp(b.z, this.bounds[1], this.bounds[3]); b.dist = clamp(b.dist, 2, this.far); b.pitch = clamp(b.pitch, LOW, HIGH); b.yaw = a.yaw + wrap(b.yaw - a.yaw);
     if (this.still) { this.want = { ...b }; this.now = { ...b }; this.flight = null; this.y = NaN; this.raise = 0; return; }
     // van Wijk and Nuij, "Smooth and efficient zooming and panning"
-    const D = Math.hypot(b.x - a.x, b.z - a.z), w0 = a.dist, w1 = b.dist, r = 1.35, r2 = r * r;
+    // (r: how far it goes out on the way, r * r / 2 of the way across; the film camera, which often starts at people or animals, stays lower)
+    const D = Math.hypot(b.x - a.x, b.z - a.z), w0 = a.dist, w1 = b.dist, r = this.guide ? Math.min(1.35, Math.sqrt((2 * Math.max(0.3 * D, 1.2 * w0, 1.2 * w1)) / Math.max(D, 1))) : 1.35, r2 = r * r;
     let S: number, path: (k: number) => [number, number];
     if (D < w0 * 0.02) { S = Math.abs(Math.log(w1 / w0)) / r; path = (k) => [k, w0 * Math.exp(Math.log(w1 / w0) * k)]; } else {
       const at = (w: number, o: number, q: number) => (w1 * w1 - w0 * w0 + q * r2 * r2 * D * D) / (2 * w * r2 * D) + o, b0 = at(w0, 0, 1), b1 = at(w1, 0, -1), l = (v: number) => Math.log(Math.sqrt(v * v + 1) - v), r0 = l(b0), r1 = l(b1);
@@ -197,7 +200,9 @@ export class Orbit {
       if (F.from.y !== undefined) { const y = F.from.y + F.v.y * T; n.y = y + ((F.to.y ?? this.ground(F.to.x, F.to.z)) - y) * u; }
       // seen from high up the land is looked at from above
       const top = clamp(Math.log(d / Math.max(F.from.dist, F.to.dist)) * 0.4, 0, 0.5);
-      n.pitch = Math.max(F.from.pitch + (F.to.pitch - F.from.pitch) * e, top);
+      // (the larger of the two, without a kink where one takes over from the other)
+      const p0 = F.from.pitch + (F.to.pitch - F.from.pitch) * e, over = top - p0;
+      n.pitch = p0 + (over + Math.sqrt(over * over + 0.05 * F.t * (1 - F.t))) / 2;
       if (F.t >= 1) { this.now = { ...F.to }; this.flight = null; }
       this.want = { ...this.now };
       quick = true;

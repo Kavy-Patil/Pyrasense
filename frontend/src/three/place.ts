@@ -28,7 +28,7 @@ export function stripOf(s: Study, l: BuiltLine, wide = 5): Strip {
 
 /** Where a vehicle stands at its fire line: beside the middle, on the side the fire reaches last (1 or -1), next to the n that are there already. A dozer at work is at the end of it. */
 export function besideLine(s: Study, l: BuiltLine, n: number, side: number, atEnd = false): { x: number; z: number; yaw: number } {
-  const [e, d] = along(l.axis_deg), x = xOf(s, l.target[1]), z = zOf(s, l.target[0]), half = l.half * s.cell, yaw = Math.atan2(d, e), off = 13 + n * 5, shift = (n - 1) * 13 + 4;
+  const [e, d] = along(l.axis_deg), x = xOf(s, l.target[1]), z = zOf(s, l.target[0]), half = l.half * s.cell, yaw = Math.atan2(d, e), off = 10 + n * 5.5, shift = (n - 1) * 13 + 4;
   return atEnd ? { x: x + e * (half + 6), z: z + d * (half + 6), yaw } : { x: x - d * off * side + e * shift, z: z + e * off * side + d * shift, yaw: yaw + 0.12 };
 }
 
@@ -47,6 +47,8 @@ const SHAPES = PLANTS.map((p) => TREE_SHAPE[p] ?? [0, 0]);
  * gone. half: half the width of the thing. null: it cannot be seen from any side.
  */
 export function lookout(region: Region, bare: readonly Strip[], x: number, z: number, dist: number, half: number, want: number, turn = 0): { yaw: number; pitch: number; free: number } | null {
+  // (something small is looked at from close by, and then from lower down)
+  const tilts = dist < 50 ? [0.28, 0.36, 0.46, 0.6, 0.78, 1] : [0.4, 0.55, 0.72, 0.9, 1.05];
   const r = dist + 10, P = plantsIn(region, 'trees', x - r, z - r, r * 2), y0 = region.height(x, z) + 1.6, T: number[] = [];
   for (let o = 0; o < P.length; o += STRIDE) {
     const px = P[o], pz = P[o + 2], [top, wide] = SHAPES[P[o + 5]], s = P[o + 3];
@@ -56,7 +58,7 @@ export function lookout(region: Region, bare: readonly Strip[], x: number, z: nu
     T.push(px, P[o + 1] + top * s * 0.66, pz, top * s * 0.36, wide * s * 0.92);
   }
   let best: { yaw: number; pitch: number; free: number } | null = null, least = Infinity;
-  for (let i = 0; i < 24; i++) for (const pitch of [0.4, 0.55, 0.72, 0.9, 1.05]) {
+  for (let i = 0; i < 24; i++) for (const pitch of tilts) {
     const yaw = want + (i / 24) * Math.PI * 2, cp = Math.cos(pitch), sp = Math.sin(pitch);
     let shut = 0;
     for (const k of [0, 0.5, 1]) {
@@ -71,10 +73,10 @@ export function lookout(region: Region, bare: readonly Strip[], x: number, z: nu
           hit = (cx + ux * m) ** 2 + (cy + uy * m) ** 2 + (cz + uz * m) ** 2 < 0.8;
         }
         for (let q = 1; q < 6 && !hit; q++) { const m = (dist * q) / 6; hit = region.height(qx - fx * m, qz - fz * m) > y0 + sp * m; }
-        if (hit) shut++;
+        if (hit) shut += side ? 0.75 : 1.5; // its middle counts most
       }
     }
-    const off = Math.min(i, 24 - i) / 12, cost = shut * 1.4 + (pitch - 0.4) * 2.2 + off * 0.9;
+    const off = Math.min(i, 24 - i) / 12, cost = shut * 1.4 + (pitch - tilts[0]) * 2.2 + off * 0.9;
     if (cost < least) { least = cost; best = { yaw, pitch, free: 1 - shut / 9 }; }
   }
   return best && best.free > 0.6 ? best : null;
@@ -148,13 +150,28 @@ export function trapPlace(region: Region, x: number, z: number): { x: number; z:
 
 // ------------------------------------------------------------------ herds
 
+/** The most open ground near a place, within its cell: hardly any crown over it, dry and not steep. There a herd can be seen from the air. */
+export function glade(region: Region, x: number, z: number, reach = 46, r = 9): { x: number; z: number } {
+  const w = reach + r + 10, P = plantsIn(region, 'trees', x - w, z - w, w * 2);
+  let best = { x, z }, least = Infinity;
+  for (let i = 0; i < 64; i++) {
+    const d = reach * Math.sqrt(i / 64), a = i * 2.39996, px = x + Math.cos(a) * d, pz = z + Math.sin(a) * d, g = region.base(px, pz);
+    let cost = d * 0.012 + Math.hypot(g.dx, g.dz) * 1.5 + (region.shoreAt(px, pz) > -6 ? 40 : 0);
+    for (let o = 0; o < P.length; o += STRIDE) { const R = SHAPES[P[o + 5]][1] * P[o + 3] + r, q = Math.hypot(P[o] - px, P[o + 2] - pz); if (q < R) cost += 1 - q / R; }
+    if (cost < least) { least = cost; best = { x: px, z: pz }; }
+  }
+  return best;
+}
+
+/** Metres per second at which a herd of this kind runs from a fire when somebody watches. */
+export const runOf = (sp: Species) => Math.min(7.5, sp.run * 0.62);
 /**
  * A herd on its way from one step of the simulation to the next. A run plays ten minutes in a second or two, so it glides along as a
  * whole. `watched`: the film camera is close to it. Then the animals walk, or run if they flee, as real ones do, and the herd is a
- * little behind its place in the simulation until the camera has gone.
+ * little behind its place in the simulation until the camera has gone. run: how fast they run then.
  */
-export function herdWalk(p: { x: number; z: number }, to: { x: number; z: number }, dt: number, watched: boolean, flees: boolean): { x: number; z: number } {
-  const dx = to.x - p.x, dz = to.z - p.z, d = Math.hypot(dx, dz), go = Math.min(d * (1 - Math.exp(-2.2 * dt)), watched ? (flees ? 7 : 1.3) * dt : Infinity), k = d > 0 ? go / d : 0;
+export function herdWalk(p: { x: number; z: number }, to: { x: number; z: number }, dt: number, watched: boolean, flees: boolean, run = 7): { x: number; z: number } {
+  const dx = to.x - p.x, dz = to.z - p.z, d = Math.hypot(dx, dz), go = Math.min(d * (1 - Math.exp((watched ? -1.3 : -2.2) * dt)), watched ? (flees ? run : 1.3) * dt : Infinity), k = d > 0 ? go / d : 0;
   return { x: p.x + dx * k, z: p.z + dz * k };
 }
 
@@ -187,22 +204,26 @@ const seat = (f: Flock, i: number, k: number): [number, number] => {
 const ease = (t: number) => { const k = Math.min(1, Math.max(0, t)); return k * k * (3 - 2 * k); };
 /**
  * What one animal does at second t, relative to the middle of its herd (x east, z south, metres): it grazes or looks up, and
- * now and then walks a few steps to another spot. going: speed of the whole herd on the screen, heading: its direction.
+ * now and then walks a few steps to another spot. going: speed of the whole herd on the screen, heading: its direction. alarm: 0 to 1,
+ * something has just frightened them: nobody feeds then.
  */
-export function stray(f: Flock, i: number, t: number, o: { tight: number; going: number; heading: number; still?: boolean }, out: Body): Body {
-  const sp = f.sp, s = f.animals[i].seed, P = 32 + 46 * roll(s, 1, 331), u = (o.still ? 0 : t) / P + roll(s, 2, 331) * 9, k = Math.floor(u), at = (u - k) * P, a = seat(f, i, k), b = seat(f, i, k + 1), len = Math.hypot(b[0] - a[0], b[1] - a[1]) * o.tight, v = sp.walk * 0.62, time = len / v + 1.4;
-  out.air = 0; out.bank = 0; out.hidden = false; out.sit = false; out.graze = out.rest = out.alert = 0;
+export function stray(f: Flock, i: number, t: number, o: { tight: number; going: number; heading: number; still?: boolean; alarm?: number }, out: Body): Body {
+  const sp = f.sp, s = f.animals[i].seed, P = 26 + 36 * roll(s, 1, 331), u = (o.still ? 0 : t) / P + roll(s, 2, 331) * 9, k = Math.floor(u), at = (u - k) * P, a = seat(f, i, k), b = seat(f, i, k + 1), len = Math.hypot(b[0] - a[0], b[1] - a[1]) * o.tight, v = Math.max(sp.walk * 0.62, len / (P * 0.55)), time = len / v + 1.4;
+  out.air = 0; out.bank = 0; out.worry = NaN; out.hidden = false; out.sit = false; out.graze = out.rest = out.alert = 0;
   const q = ease(at / time), run = Math.min(1, Math.max(0, (o.going - 0.25) / 0.5));
   out.x = (a[0] + (b[0] - a[0]) * q) * o.tight; out.z = (a[1] + (b[1] - a[1]) * q) * o.tight;
   if (run > 0.5) {
     // the herd is on its way: everybody goes along, faces that way and keeps the head up
-    out.yaw = o.heading + (roll(s, 3, 331) - 0.5) * 0.3; out.speed = Math.min(sp.run, o.going * (0.92 + 0.16 * roll(s, 4, 331))); out.alert = out.speed > sp.walk * 1.6 ? 0.4 : 0; out.doing = out.speed > sp.walk * 1.6 ? 'fleeing' : 'walking';
+    // (each a little for itself: it swerves, falls back and catches up)
+    const w = t * (0.7 + 0.5 * roll(s, 5, 331)) + roll(s, 6, 331) * 9, side = 0.7 * Math.sin(w) * run, along = 0.9 * Math.sin(w * 0.63 + 2) * run, c = Math.cos(o.heading), n = Math.sin(o.heading);
+    if (!o.still) { out.x += c * along - n * side; out.z += n * along + c * side; }
+    out.yaw = o.heading + (roll(s, 3, 331) - 0.5) * 0.2 + (o.still ? 0 : 0.7 * Math.cos(w) * 0.16); out.speed = Math.min(sp.run, o.going * (0.92 + 0.16 * roll(s, 4, 331))); out.alert = out.speed > sp.walk * 1.6 ? 0.4 : 0; out.doing = out.speed > sp.walk * 1.6 ? 'fleeing' : 'walking';
     return out;
   }
   out.yaw = Math.atan2(b[1] - a[1], b[0] - a[0]);
   if (at < time) { out.speed = o.still ? 0 : (v * 6 * (at / time) * (1 - at / time)) / 1.5; out.doing = 'walking'; return out; }
   const still = ease((at - time) / 2.5) * ease((P - at) / 2.5);
   out.speed = 0; out.doing = 'feeding';
-  if (roll(s, k, 332) < 0.27) { out.alert = still; out.doing = 'watching'; } else out.graze = still;
+  if (roll(s, k, 332) < 0.27 + 0.8 * (o.alarm ?? 0)) { out.alert = still; out.doing = 'watching'; } else out.graze = still;
   return out;
 }

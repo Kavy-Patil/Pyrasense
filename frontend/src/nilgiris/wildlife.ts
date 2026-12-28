@@ -51,10 +51,12 @@ export interface Body {
   air: number;
   yaw: number; speed: number;
   graze: number; rest: number; alert: number; bank: number;
+  /** direction of something it worries about, a fire for example; NaN: nothing */
+  worry: number;
   sit: boolean; hidden: boolean;
   doing: Doing;
 }
-export const newBody = (): Body => ({ x: 0, z: 0, air: 0, yaw: 0, speed: 0, graze: 0, rest: 0, alert: 0, bank: 0, sit: false, hidden: false, doing: 'resting' });
+export const newBody = (): Body => ({ x: 0, z: 0, air: 0, yaw: 0, speed: 0, graze: 0, rest: 0, alert: 0, bank: 0, worry: NaN, sit: false, hidden: false, doing: 'resting' });
 
 /** A test fire placed by the user. It only serves to show how animals move away; its size is a plain circle. */
 export interface Blaze { x: number; z: number; t0: number; t1: number }
@@ -416,7 +418,7 @@ export class Wildlife {
     }
     // during a stay every animal shifts a few metres now and then; one that rests moves to its place once
     const stay = l.stay, s = g.animals[i].seed, quiet = l.doing === 'resting' || l.doing === 'roosting' || l.doing === 'basking' || l.doing === 'watching';
-    const n = quiet ? 1 : Math.max(1, Math.round(stay / (45 + 70 * roll(s, 4, 73)))), p = stay / n, k = clamp(Math.floor((t - l.t1) / p), 0, n - 1), key = (q: number) => (q === 0 ? l.k0 : q === n ? l.k1 : l.k0 * 64 + q);
+    const n = quiet ? 1 : Math.max(1, Math.round(stay / (30 + 55 * roll(s, 4, 73)))), p = stay / n, k = clamp(Math.floor((t - l.t1) / p), 0, n - 1), key = (q: number) => (q === 0 ? l.k0 : q === n ? l.k1 : l.k0 * 64 + q);
     if (k === 0 && l.from && l.len < 0.05) { this.p[0] = l.from[i * 2]; this.p[1] = l.from[i * 2 + 1]; } else this.seat(g, i, key(k), l.x1, l.z1);
     const ax = this.p[0], az = this.p[1];
     this.seat(g, i, key(k + 1), l.x1, l.z1);
@@ -437,6 +439,7 @@ export class Wildlife {
   /** One animal at time t. */
   body(g: Group, i: number, time: number, o: Body): Body {
     const an = g.animals[i], sp = g.sp;
+    o.worry = NaN;
     if (sp.way === 'soar') return this.soar(g, i, time, o);
     const t = time - Math.min(an.lag, 60), l = this.legAt(g, t), s = an.seed;
     this.along(l, t);
@@ -456,6 +459,8 @@ export class Wildlife {
       }
       return o;
     }
+    // those that have come away from a fire look back at it
+    if (this.blazes.length) { let far = Infinity; for (const b of this.blazes) { const d = Math.hypot(b.x - o.x, b.z - o.z); if (d < far && d < fright(b, time) * 1.7) { far = d; o.worry = Math.atan2(b.z - o.z, b.x - o.x); } } }
     o.speed = S.moving; o.yaw = Number.isNaN(S.yaw) ? roll(s, l.k0, 82) * TAU : S.yaw; o.doing = l.doing;
     // birds in the crowns cannot be seen
     if (sp.air) { o.hidden = true; o.air = 17; return o; }

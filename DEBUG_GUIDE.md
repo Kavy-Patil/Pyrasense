@@ -37,8 +37,10 @@ Then open http://127.0.0.1:5173.
 | `npm run air:test` | 39 checks pass. Aircraft on the real database: water against a slow calculation of its own, no jumps or speeding, fuel, daylight and wind limits, only reported fires, every litre counted once, without aircraft the same end states as engine 1.2, and on the maps nobody flies through anybody. `node .airtest/airtest.js trace dry-wind both` prints one run, `compare 40` the table of `docs/AIRCRAFT.md` |
 | `npm run grid:test` | 76 checks pass, on 64×64, 40×90 and 100×72 maps with deliberately messy data, both plain 3D views included |
 | `npm run wildlife:test` | 37 checks pass. The animals page's simulation on the real map of the Nilgiris |
+| `npm run move:test` | 17 checks pass. How all 64 animal models move: no foot slides, no head jumps, nobody stands like a statue, each does what its kind does |
+| `npm run crew:test` | 25 checks pass. People and vehicles at a fire: hands on their tools, rakes that reach the ground, wheels that do not skid, a bulldozer that pushes and backs up, water of a hose that lands where it is aimed at |
 | `npm run lang:check` | All 11 language files are complete (1 line each), then a list of what still shows in English |
-| `npm run fire3d:test` | 58 checks pass. The realistic 3D view shows what the simulation says, the buttons over the maps go where they say, warnings stay readable in a crowd, and the film camera is at the fire in time, stays above the trees and shows what its caption says; a run waits until its map is there (about 12 seconds) |
+| `npm run fire3d:test` | 62 checks pass. The realistic 3D view shows what the simulation says, the buttons over the maps go where they say, warnings stay readable in a crowd, and the film camera is at the fire in time, stays above the trees, shows what its caption says, and sees water land on flames; a run waits until its map is there (about 12 seconds) |
 
 These were run on this machine on 2026-12-20, from a fresh unzip of the previous zip with identical code. Since then only this guide and two README lines changed, and `backend/pyrasense.db` was added to the zip.
 
@@ -52,6 +54,7 @@ The Python backend and `ai_engine` tests were not run after the merge; their fil
 Re-run on 2026-12-26 with the aircraft (engine 1.3): both builds, every website check above and the 12 data checks pass. 80 runs without
 aircraft are the same as in engine 1.2 at every one of their 4,560 steps. The Python tests were not run; their files did not change.
 The same day again with the film camera and aircraft in every run: both builds and every website check above.
+Re-run on 2026-12-28 with the water that lands on the flames and the new movements of the animals (`FIXES.md` section 11): both builds and every website check above.
 
 ### Backend (Python, optional)
 
@@ -171,6 +174,8 @@ frontend/src/sim/  browser simulation engine, ENGINE_VERSION 1.3 (a TypeScript p
 | Crews and dispatch | `frontend/src/sim/response.ts` (`dispatch`, `assignUnit`, `releaseUnit`, `failUnit`, `moveUnits`) |
 | Fronts and replanning | `frontend/src/sim/fronts.ts`, `frontend/src/sim/replan.ts` |
 | Aircraft | `frontend/src/sim/air.ts` (what they do), `fire.ts` `putOut` (what water does), `frontend/src/three/flights.ts` (how they fly on the picture), `components/maps/airLayer.ts` (2D), `nilgiris/render/aircraft.ts` and `spray.ts` (3D). What the setup starts with: `sim/setup.ts` |
+| Water that lands on the flames | `frontend/src/three/aim.ts` (where to let go), `three/flights.ts` (`steer`, `part`: how they get there and keep clear of each other), `nilgiris/flames.ts` (where flames stand on the picture: the same sum as `FIRE_FRAG` in `nilgiris/render/burn.ts`, change both together), `nilgiris/doused.ts`, `three/glide.ts` (the clock of the picture) |
+| How animals move | `frontend/src/nilgiris/render/rig.ts` (bones), `life.ts` (what they do between their walks, by kind), `actors.ts` (each one on the picture); in a run `three/place.ts` (`stray`, `glade`) |
 | Film camera of a run | `frontend/src/three/film.ts` (what comes next, from where, how long, how fast the run plays), `nilgiris/render/orbit.ts` (`guide`, `release`: the camera itself), `three/landscape.ts` (`direct`), `components/maps/film2d.ts` (2D) |
 | Parameters | `frontend/src/sim/params.ts` (`PARAMS.replan`, scenarios, comparison variants) |
 | Metrics | `frontend/src/sim/metrics.ts` |

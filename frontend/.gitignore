@@ -10,4 +10,6 @@ dist-online
 .windtest
 .airtest
 .wildlifetest
+.movetest
+.crewtest
 .fire3dtest

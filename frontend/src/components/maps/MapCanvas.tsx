@@ -329,7 +329,7 @@ export default function MapCanvas({ onHover, covered, labels }: { onHover: (cell
       m.addLayer({ id: 'lines', type: 'line', source: 'lines', layout: { 'line-cap': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-width': 3, 'line-opacity': 1 } });
       m.addLayer({ id: 'hover', type: 'line', source: 'hover', paint: { 'line-color': '#ffffff', 'line-width': 1, 'line-opacity': 0.7 } });
       m.addLayer({ id: 'sel', type: 'line', source: 'sel', paint: { 'line-color': C.amber, 'line-width': 2 } });
-      airRef.current = new AirLayer(m, 'lines-edge');
+      airRef.current = new AirLayer(m, 'lines-edge', fireRef.current);
       m.addLayer({ id: 'frame-edge', type: 'line', source: 'frame', paint: { 'line-color': '#eef2f6', 'line-opacity': 0.55, 'line-width': 1.2 } });
       m.resize();
       m.setPadding(freeInsets());
@@ -450,9 +450,13 @@ export default function MapCanvas({ onHover, covered, labels }: { onHover: (cell
   useEffect(() => { if (map || covered || !simMode) return; stage.loading(); return () => stage.ready(); }, [map, covered, simMode, stage]);
   useEffect(() => {
     if (!map) return;
-    const film = new MapFilm(map, { flights: () => ({ list: airRef.current?.now ?? [], speed: airRef.current?.speed ?? 1 }), onStop: () => setFilm(false), onBeat: (ms) => { tempo.current = ms; }, onCaption: setCaption });
+    const film = new MapFilm(map, {
+      flights: () => { const a = airRef.current; return { list: a?.now ?? [], speed: a?.speed ?? 1, pours: a?.pours ?? false, aims: a?.aims ?? new Map() }; },
+      picture: () => { const f = fireRef.current, G = f?.glide; return { minute: G?.shown ?? 0, behind: G?.behind ?? 0, late: !!f && f.hold().until < (G?.goal ?? 0) }; },
+      onStop: () => setFilm(false), onBeat: (ms) => { tempo.current = ms; }, onCaption: setCaption,
+    });
     filmRef.current = film;
-    if (import.meta.env.DEV) Object.assign(window, { __pyraFilm: film });
+    if (import.meta.env.DEV) Object.assign(window, { __pyraFilm: film, __pyraFire: fireRef.current });
     // a panel or a button that names a place takes the camera; what was named before the map was there does not
     const off = followPlace(film, () => { if (!under.current) setFilm(false); }, true);
     return () => { off(); film.dispose(); filmRef.current = null; };

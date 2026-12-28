@@ -2,6 +2,7 @@
 // React (Nilgiris.tsx) only tells it what to show and hears back what was picked.
 import * as THREE from 'three';
 import { Actors } from './render/actors';
+import { Spray } from './render/spray';
 import { Border } from './render/border';
 import { picture } from './render/frame';
 import { Orbit, type Subject, type View } from './render/orbit';
@@ -36,6 +37,9 @@ const WAYS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west'
 /** the looks that show a species best, where males and females differ */
 const STARS = new Set(['peacock', 'junglefowl', 'chital', 'blackbuck', 'tahr', 'gaur', 'sambar', 'elephant_cow', 'tiger']);
 
+/** A light breeze for the dust, metres per second. */
+const STILL_AIR = { x: 0.8, z: 0.4 };
+
 export class NilgirisView {
   readonly world: World;
   orbit!: Orbit;
@@ -56,7 +60,7 @@ export class NilgirisView {
   /** next click on the land places the test fire */
   onGround: ((x: number, z: number) => void) | null = null;
   readonly still: boolean;
-  private actors!: Actors;
+  private actors!: Actors; private spray!: Spray;
   private over: Overlay;
   private border: Border | null = null;
   private spots: Spot[] = [];
@@ -102,6 +106,9 @@ export class NilgirisView {
     const R = w.region;
     this.wild = new Wildlife(R, this.seed);
     this.actors = new Actors(w.frame, w.herd, R, w.flora);
+    this.actors.still = this.still;
+    this.spray = new Spray(w.frame); w.scene.add(this.spray.scene);
+    this.actors.puff = (x, y, z, vx, vy, vz, size, floor, much) => this.spray.add('dust', x, y, z, vx, vy, vz, size, 0.9 + Math.random() * 1.1, floor, much);
     this.orbit = new Orbit(this.canvas, (x, z) => R.height(x, z), this.start);
     this.orbit.still = this.still; this.orbit.fov = w.cam.fov;
     this.orbit.ray = (x, y, out) => w.ray(x, y, out);
@@ -156,12 +163,13 @@ export class NilgirisView {
     const H = this.canvas.clientHeight || 1, W = this.canvas.clientWidth || 1;
     this.focal = w.height / (2 * Math.tan((w.cam.fov * DEG) / 2));
     this.populate(dt);
+    this.spray.update(dt, STILL_AIR, 1);
     // sharp shadows where the camera looks
     const f = this.p.subVectors(o.focus, o.eye), d = f.length(), half = Math.min(70, Math.max(9, d * 0.95));
     if (d > 60) f.multiplyScalar(60 / d);
     // branches and grass give way in front of the animal that is followed
     const c = w.flora.clear.value as THREE.Vector4, s = this.following && !this.away ? this.subject() : null;
-    if (s) { const x = s.x - o.eye.x, y = s.y - o.eye.y, z = s.z - o.eye.z, n = Math.hypot(x, y, z); c.set(x / n, y / n, z / n, n); w.flora.body.value = s.size; } else c.set(0, 0, -1, 0);
+    if (s) { const x = s.x - o.eye.x, y = s.y - o.eye.y, z = s.z - o.eye.z, n = Math.hypot(x, y, z); c.set(x / n, y / n, z / n, n); w.flora.body.value = w.flora.low.value = s.size; } else c.set(0, 0, -1, 0);
     this.border?.update(w.r.domElement.width, w.height, w.height / H, o.eye.y - w.region.base(o.eye.x, o.eye.z).y);
     // the eye gets used to the shade under a closed canopy
     const under = Math.max(0, 1 - (o.eye.y - w.region.base(o.eye.x, o.eye.z).y) / 22) * (WOODS.has(w.region.kind(o.eye.x, o.eye.z)) ? w.region.cover(o.eye.x, o.eye.z) : 0);
@@ -393,6 +401,7 @@ export class NilgirisView {
     for (const f of this.off) f();
     this.orbit?.dispose();
     this.border?.dispose();
+    this.spray?.dispose();
     this.world.dispose();
   }
 }

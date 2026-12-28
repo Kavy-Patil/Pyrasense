@@ -154,22 +154,36 @@ node .airtest/airtest.js compare 40
 | Film (bar over the map) | The camera that follows the run by itself, with a caption that says what is on the picture |
 
 **The picture shows fewer rounds than the run counts.** While a run plays, a round of 16 minutes would be over in less than a
-second. So on the maps the aircraft fly their real way at a speed the eye can follow, and pour only over cells where the
-simulation has water. The numbers beside the map are the ones that count. The legend says this too.
+second. So on the maps the aircraft fly their real way at a speed the eye can follow. The numbers beside the map are the ones that
+count. The legend says this too.
 
-On the picture each one also waits its turn, so that nobody flies through anybody, and fills up on a stretch of open water of its
-own. The one you ask for with the **Aircraft** button cuts its way short when it is far out. None of this changes the run.
+**The water lands on the flames** (`three/aim.ts`). The simulation names a cell of 100 m; in it the flames are a thin line. So on its
+last stretch an aircraft looks for the flames that the picture shows near that cell, up to 190 m away and only if there is little to
+hit there up to 900 m. It comes in along the burning edge and lets go early enough: the water flies on with it, drifts with the wind
+and needs a few seconds to the ground, and the front moves on meanwhile. When nothing burns there any more, it keeps its water.
+
+- Where the water lands, the flames go down, the ground is dark and wet, and it steams. After about 16 seconds flames come back where
+  the simulation still has a fire. For good a cell is out only when the simulation says so (dark blue).
+- Shortly before the drop the flames at that place are drawn higher, so that one sees what is attacked.
+- While water falls the clock of the picture nearly stands still, and the picture keeps the fire it has until the water is down.
+
+On the picture each one also waits its turn. Where two would come too close to each other all the same, one flies higher. Each fills up
+on a stretch of open water of its own. The one you ask for with the **Aircraft** button cuts its way short when it is far out. None of
+this changes the run.
 
 **The film camera** (`three/film.ts`) works in every run, with or without aircraft. It goes to the place where the fire will start,
-circles it, moves low along its edge, shows crews at their fire line, animals that flee, and aircraft from behind and from the side
-while their water falls. It also sets the pace: the run plays quickly while nothing happens and slowly when there is something to
+circles it, moves low along its edge, shows crews at their fire line, animals from close by, and aircraft from behind and from the
+side. With the water it goes down to the flames and stays until one sees what it has done. It also sets the pace: the run plays quickly while nothing happens and slowly when there is something to
 see, so that a run takes half a minute to a minute and a half. Whoever takes the camera keeps a calm pace for the rest of that run. What it shows is the run; these things are done for the picture:
 
 - When aircraft are called, the picture waits for the first of them, so that no ground is wet before water has fallen on it. The clock
   over the map can therefore be up to 45 minutes behind the number in the status strip for a few seconds.
 - Smoke between the camera and an aircraft is drawn thinner.
-- A herd walks or runs at the speed of real animals while the camera is with it, and catches up with the simulation afterwards.
-- It looks for a side from which a crew or a herd can be seen between the trees, and leaves out those that cannot be seen.
+- A herd stands on the most open ground of its cell. While the camera is with it, the animals keep closer together and walk or run at the
+  speed of real ones; a herd that flees comes running into the picture. Afterwards it catches up with the simulation.
+- Vehicles drive to a new place at the speed of the picture, and one that is watched from close by finishes where it is first.
+- It looks for a side from which a crew or a herd can be seen between the trees, and leaves out those that cannot be seen. Branches in
+  front of animals, crews and the place where water lands give way, and at night the camera gets more light for animals.
 
 It stops when somebody touches the map, uses the keyboard on it or presses a button that goes somewhere, and the picture stays exactly
 where it is. With reduced motion there is no film: the map goes to the fire once. Whoever switches **Film** off keeps it off for later
@@ -198,9 +212,9 @@ The position of each aircraft at every step is **not** saved. The seed and the s
 
 | Command | What it checks |
 |---|---|
-| `npm run air:test` (39 checks) | Water on the fire against a slow calculation of its own; no jumps, no speeding, a whole trip between two loads, enough fuel, no drops in the dark or in strong wind; only reported fires; every litre counted once; without aircraft the same results as engine 1.2; every run has aircraft unless they are switched off; the picture pours only where the simulation does, also with two fires far apart, and nobody flies through anybody |
+| `npm run air:test` (39 checks) | Water on the fire against a slow calculation of its own; no jumps, no speeding, a whole trip between two loads, enough fuel, no drops in the dark or in strong wind; only reported fires; every litre counted once; without aircraft the same results as engine 1.2; every run has aircraft unless they are switched off; without aiming the picture pours only where the simulation does, also with two fires far apart, and nobody flies through anybody |
 | `npm run db:test` (3 of its 54 checks) | Results, settings, events and the comparison are saved with the right units |
-| `npm run fire3d:test` (14 of its 58 checks) | The two lakes are where the engine says, everybody fills up over open water, the plane has room to scoop, and the helicopters land on dry, open, gentle ground. Ten checks play whole runs with the film camera at 30 pictures a second over the real land: it is at the fire before it starts, stays above the trees, never jerks, shows crews that can really be seen and aircraft while their water falls, and stays where it is when somebody takes it |
+| `npm run fire3d:test` (17 of its 62 checks) | The two lakes are where the engine says, everybody fills up over open water, the plane has room to scoop, and the helicopters land on dry, open, gentle ground. The others play whole runs with the film camera at 30 pictures a second over the real land: it is at the fire before it starts, stays above the trees, never jerks, shows crews that can really be seen and aircraft while their water falls, and stays where it is when somebody takes it. Every load is followed to the ground: at most one in ten may land beside the flames, and the camera has to see it land |
 
 To see whether the tests notice mistakes, the code was broken on purpose in ten ways, one at a time: eight in the engine, two in the
 picture. `air:test` failed all ten times.
@@ -234,6 +248,8 @@ picture. `air:test` failed all ten times.
 | `sim/airtest.ts` | The tests, `trace` and `compare` |
 | `sim/setup.ts` | What the setup starts with, and the run it stands for |
 | `three/flights.ts` | How aircraft fly on the picture, for both maps |
+| `three/aim.ts`, `nilgiris/flames.ts`, `nilgiris/doused.ts` | Where they let go so that the water lands on flames, where flames stand on the picture, and where water has just beaten them down |
+| `three/glide.ts` | The clock of the picture |
 | `three/film.ts` | The film camera: what comes next, from where, for how long, and how fast the run plays |
 | `components/maps/film2d.ts` | The same film on the 2D map |
 | `components/maps/airLayer.ts` | Aircraft, ways and drops on the 2D map |

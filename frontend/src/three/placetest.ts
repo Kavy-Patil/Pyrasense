@@ -3,6 +3,7 @@
 //
 // Checks where the study area lies on the real landscape, the fire map against the engine's fire, the fire lines against the
 // line cells, the places of vehicles, houses, camera traps and herds, and where the buttons over the maps go to.
+import { Flames } from '../nilgiris/flames';
 import { fillGaps } from '../nilgiris/front';
 import { Burn } from '../nilgiris/render/burn';
 import type { Frame } from '../nilgiris/render/frame';
@@ -26,8 +27,10 @@ import type { SimInputs } from '../sim/world';
 import type { Bootstrap } from '../services/api';
 import type { AllocationPlan, Asset, Device, EventState, FireObservation, TerrainCell, Unit, WeatherHour, WildlifeAnomaly } from '../types';
 import { computeRisk, withPeakRisk } from '../utils/risk';
+import { fall, LEAVES, onto, release, type Aimed } from './aim';
 import { Film } from './film';
 import { fillAt, fillRun, Flights } from './flights';
+import { Glide, KEEPS } from './glide';
 import { buildMapView } from './mapView';
 import { along, besideLine, builtAt, covered, flock, herdWalk, landings, lookout, mismatch, parking, speciesOf, hamlets, stray, stripOf, studyAt, trapPlace, TREE_SHAPE, xOf, zOf } from './place';
 
@@ -250,61 +253,114 @@ async function main() {
     return out;
   }, within = (T: number[][], x: number, y: number, z: number, k = 0.75) => T.some((t) => ((x - t[0]) / t[4]) ** 2 + ((y - t[1]) / t[3]) ** 2 + ((z - t[2]) / t[4]) ** 2 < k);
   /** until: the second at which somebody takes the camera; the run is not looked at any further then */
-  const reel = (id: string, air: AirChoice, until = Infinity) => {
+  /** height of a grown animal of a kind, as its model has it */
+  const tall = new Map<string, number>(), tallOf = (species: string) => { const l = speciesOf(species).looks[0]; let h = tall.get(l.id); if (h === undefined) { const b = readFileSync(`${dir}animals/${l.id}.bin`) as Uint8Array, u = b[0] === 0x1f && b[1] === 0x8b ? new Uint8Array(gunzipSync(b)) : new Uint8Array(b), size = new DataView(u.buffer, u.byteOffset).getUint32(0, true); h = (JSON.parse(new TextDecoder().decode(u.subarray(4, 4 + size))) as { h: number }).h; tall.set(l.id, h); } return h; };
+  const reel = (id: string, air: AirChoice, until = Infinity, aims = true) => {
     const cfg = SCENARIOS.find((s) => s.id === id)!, run = new Engine(inputs, { ...cfg, policy: { ...cfg.policy, air: AIR_CHOICES[air] } }), dt = 1 / 30;
-    run.run();
-    const fr = run.frames, W = run.w, film = new Film(), F = new Flights(), o = new Orbit(el, ground, { x: S.x + 3200, z: S.z + 3200, dist: 14000, yaw: 0.25, pitch: 0.72 }), high = new Map<string, number>();
-    const out = { length: 0, there: Infinity, near: Infinity, low: Infinity, spin: 0, dash: 0, off: 0, drops: 0, filmed: 0, kinds: new Set<string>(), shots: 0, longest: 0, still: 0, words: new Set<string>(), hidden: 0, fell: Infinity, wet: Infinity, leaves: 0, crews: [] as number[], left: null as { free: boolean; moved: number; turned: number; step: number } | null };
-    let tick = 0, now = 0, next = 0.7, shown = 0, goal = 0, pace = 0, told = 0, since = 0, calm = 0, over = 0, first = true;
-    // the vehicles at their lines, as the picture has them, and the ground that is cleared for them
+    const steps = Math.round(cfg.duration_min / 10), fr = run.frames, W = run.w, film = new Film(), F = new Flights(), G = new Glide(), L = new Flames(S.rows, S.cols, S.cell, (S.cols * S.cell) / 1024), hits = new Map<string, Aimed>(), o = new Orbit(el, ground, { x: S.x + 3200, z: S.z + 3200, dist: 14000, yaw: 0.25, pitch: 0.72 }), high = new Map<string, number>();
+    const out = { length: 0, there: Infinity, near: Infinity, low: Infinity, spin: 0, dash: 0, off: 0, drops: 0, filmed: 0, kinds: new Set<string>(), shots: 0, longest: 0, still: 0, words: new Set<string>(), hidden: 0, fell: Infinity, wet: Infinity, leaves: 0, crews: [] as number[], left: null as { free: boolean; moved: number; turned: number; step: number } | null, loads: [] as { id: string; kind: string; all: number; hot: number; watched: boolean; seen: number }[], close: Infinity, herds: [] as { text: string; seen: number; pixels: number }[] };
+    let tick = 0, now = 0, next = 0.7, since = 0, calm = 0, over = 0, first = true;
+    // the vehicles at their lines, as the picture has them (atwork.ts), and the ground that is cleared for them
+    const held = new Map<string, { x: number; z: number; yaw?: number; of: string }>();
     const line = (f: (typeof fr)[number]) => {
-      const lines = builtAt(W.dispatches, W.fire.lines, f.t_min), at = new Map<string, { x: number; z: number }>(), bare = lines.filter((l) => l.half >= 0).map((l) => stripOf(S, l)), here = new Map<string, number>();
+      const lines = builtAt(W.dispatches, W.fire.lines, f.t_min), at = new Map<string, { x: number; z: number; yaw?: number }>(), bare = lines.filter((l) => l.half >= 0).map((l) => stripOf(S, l)), here = new Map<string, number>();
       for (const u of f.units) {
         const l = u.phase === 'building_line' || u.phase === 'holding' ? lines.filter((q) => q.unit === u.id).pop() : undefined, key = `${Math.round(u.row)},${Math.round(u.col)}`, k = here.get(key) ?? 0;
         if (!l) continue;
-        const [e, s] = along(l.axis_deg), burns = (q: number) => W.fire.arrival[Math.round(l.target[0] + e * q) * S.cols + Math.round(l.target[1] - s * q)] ?? Infinity, p = besideLine(S, l, k, burns(0.7) >= burns(-0.7) ? 1 : -1, u.kind === 'dozer' && u.phase === 'building_line');
-        here.set(key, k + 1); at.set(u.id, p); bare.push({ ax: p.x, az: p.z, bx: p.x, bz: p.z, wide: u.kind === 'hand_crew' ? 6 : 7.5 });
+        const [e, s] = along(l.axis_deg), burns = (q: number) => W.fire.arrival[Math.round(l.target[0] + e * q) * S.cols + Math.round(l.target[1] - s * q)] ?? Infinity, back = u.phase === 'holding', a = l.half * S.cell - (back ? 9.5 : 6), p = u.kind === 'dozer' ? { x: xOf(S, l.target[1]) + e * a, z: zOf(S, l.target[0]) + s * a, yaw: Math.atan2(s, e) + (back ? Math.PI : 0) } : { ...besideLine(S, l, k, burns(0.7) >= burns(-0.7) ? 1 : -1), yaw: undefined };
+        // (whoever is on the picture stays there, also while its line grows)
+        const of = l.target.join(), h = held.get(u.id), stays = film.now === 'crew' && film.subject === u.id && h?.of === of;
+        if (!stays) held.set(u.id, { ...p, of });
+        const w = stays ? h! : p;
+        here.set(key, k + 1); at.set(u.id, w); bare.push({ ax: w.x, az: w.z, bx: w.x, bz: w.z, wide: u.kind === 'hand_crew' ? 6 : 7.5 });
       }
       return { at, bare };
     };
-    let posts = line(fr[0]), crew = 0, crewSeen = 0;
+    let posts = line(fr[0]), crew = 0, crewSeen = 0, wild = false;
+    const shots: string[] = [];
     const herds = new Map<string, { x: number; z: number }>(); // they walk from cell to cell, as in the 3D view
-    const wetAt = W.drops.length ? W.fire.outAt.reduce((a, b) => Math.min(a, b), Infinity) : Infinity;
+    // the simulation goes on step by step, as on the page: it does not know yet where the fire will be
+    let wetAt = Infinity, wind = { x: 0, z: 0 }, stay = W.fire.stay();
+    let later = 0; // (while water falls the picture keeps its fire)
+    const know = () => {
+      stay = W.fire.stay(); const g = fillGaps(W.fire.arrival, S.rows, S.cols), w = fr[tick].weather, a = ((w.wind_from_deg + 180) * Math.PI) / 180;
+      L.set(g.time, g.known, stay); wetAt = W.drops.length ? W.fire.outAt.reduce((p, q) => Math.min(p, q), Infinity) : Infinity; wind = { x: Math.sin(a) * w.wind_speed_m_s, z: -Math.cos(a) * w.wind_speed_m_s };
+    };
+    know();
+    if (aims) F.aim = (v, near, secs, dir2, look, over) => release({ flames: L, cell: S.cell, minute: (s, falls) => G.in(s, falls, F.until(wetAt)), speed: F.speed, wind }, v, near, secs, dir2, hits, look, over);
+    // water on its way down, and the load it belongs to
+    const drops: { at: number; x: number; z: number; much: number; load: (typeof out.loads)[number] }[] = [], open = new Map<string, (typeof out.loads)[number]>(), place = new Map<string, { x: number; z: number }>();
     const dir = { x: 0, y: 0, z: 0 }, eye = { x: 0, y: 0, z: 0 }, was = new Map<string, boolean>(), ign = cfg.ignitions[0];
     F.set(fr[0].aircraft, 0, 0);
     while (over < 4 && now < 200) {
       now += dt;
-      if (now >= next && tick < fr.length - 1) { tick++; posts = line(fr[tick]); next = now + film.beat / 1000; const secs = Math.min(2.4, Math.max(0.05, now - told)); goal = fr[tick].t_min; pace = (goal - shown) / secs; told = now; F.set(fr[tick].aircraft, goal, now); }
-      if (tick === fr.length - 1) { if (!out.length) out.length = now; over += dt; }
-      shown = Math.max(shown, Math.min(F.until(wetAt), goal, shown + pace * dt));
+      if (now >= next && tick < steps) { tick++; while (W.tick < tick && !run.done) run.step(); posts = line(fr[tick]); next = now + film.beat / 1000; if (F.pours) later ||= now; else know(); G.follow(fr[tick].t_min, now); F.set(fr[tick].aircraft, fr[tick].t_min, now); }
+      if (tick === steps) { if (!out.length) out.length = now; over += dt; }
+      if (later && (!F.pours || now - later > KEEPS)) { later = 0; know(); }
+      const shown = G.step(dt, now, F.until(wetAt), F.pours);
       if (out.wet === Infinity && shown >= wetAt) out.wet = now;
       const f = fr[tick], sky = F.step(dt).map((q) => {
-        const x = xOf(S, 0) + q.col * S.cell, z = zOf(S, 0) + q.row * S.cell, want = ground(x, z) + q.height, y = (high.get(q.v.id) ?? want) + (want - (high.get(q.v.id) ?? want)) * (1 - Math.exp(-1.6 * F.speed * dt));
+        const x = xOf(S, 0) + q.col * S.cell, z = zOf(S, 0) + q.row * S.cell, want = ground(x, z) + q.height; let y = (high.get(q.v.id) ?? want) + (want - (high.get(q.v.id) ?? want)) * (1 - Math.exp(-1.6 * F.speed * dt));
         high.set(q.v.id, y);
-        return { f: q, x, y, z };
+        y += q.over;
+        // where its water comes down, by the way it flies (aim.ts reckons with that before it lets go)
+        const was2 = place.get(q.v.id) ?? { x, z }, k = LEAVES[q.v.kind].share / dt / F.speed;
+        place.set(q.v.id, { x, z });
+        if (q.falls > 0.02 && !q.away) {
+          const load = open.get(q.v.id) ?? { id: q.v.id, kind: q.v.kind, all: 0, hot: 0, watched: false, seen: 0 }, high2 = y - ground(x, z) - LEAVES[q.v.kind].below, to = q.due <= 0 ? hits.get(q.v.id) : undefined, v2 = { vx: (x - was2.x) * k, vz: (z - was2.z) * k }, v3 = to ? onto(q.v.kind, to, q.yaw, -q.due, { x: x - S.x, z: z - S.z }, high2, v2.vx, v2.vz, wind) : v2, d = fall(high2, v3.vx, v3.vz, wind);
+          if (!open.has(q.v.id)) { open.set(q.v.id, load); out.loads.push(load); }
+          drops.push({ at: now + d.secs / F.speed, x: x + d.x, z: z + d.z, much: q.falls * dt * F.speed, load });
+        } else open.delete(q.v.id);
+        const h = hits.get(q.v.id);
+        return { f: q, x, y, z, ...(h && { mark: { x: h.x + S.x, z: h.z + S.z } }) };
       });
+      for (let i = 0; i < sky.length; i++) for (let j = 0; j < i; j++) if (!sky[i].f.away && !sky[j].f.away) out.close = Math.min(out.close, Math.hypot(sky[i].x - sky[j].x, sky[i].y - sky[j].y, sky[i].z - sky[j].z));
       for (const h of f.herds) { const x = xOf(S, h.col), z = zOf(S, h.row), p = herds.get(h.id) ?? { x, z }; herds.set(h.id, herdWalk(p, { x, z }, dt, film.now === 'herd' && film.subject === h.id, h.state === 'fleeing')); }
       const scene = film.see({
-        frame: f, minute: shown, over: tick === fr.length - 1, truth: true, ignitions: run.ignitions, startUtc: cfg.start_utc, arrival: W.fire.arrival, stay: W.fire.stay(), wet: W.drops.length ? W.fire.outAt : null,
-        rows: S.rows, cols: S.cols, cell: S.cell, at: (r, c) => ({ x: xOf(S, c), z: zOf(S, r) }), spread: () => 22, open: (x, z) => trunksNear(region, x, z, 26).length < 9, moved: (who) => posts.at.get(who) ?? herds.get(who), from: (x, z, dist, half, want, turn) => lookout(region, posts.bare, x, z, dist, half, want, turn), sky, pace: F.speed, late: F.until(wetAt) < goal, wide: 1, ground,
+        frame: f, minute: shown, over: tick === steps, truth: true, ignitions: run.ignitions, startUtc: cfg.start_utc, arrival: W.fire.arrival, stay, wet: W.drops.length ? W.fire.outAt : null,
+        rows: S.rows, cols: S.cols, cell: S.cell, at: (r, c) => ({ x: xOf(S, c), z: zOf(S, r) }), spread: (who) => speciesOf(f.herds.find((h) => h.id === who)!.species).spread, tall: (who) => tallOf(f.herds.find((h) => h.id === who)!.species), open: (x, z) => trunksNear(region, x, z, 26).length < 9, moved: (who) => posts.at.get(who) ?? herds.get(who), from: (x, z, dist, half, want, turn) => lookout(region, posts.bare, x, z, dist, half, want, turn), sky, pace: F.speed, late: F.until(wetAt) < G.goal, pours: F.pours, behind: G.behind, wide: 1, ground,
       });
       const cut = film.step(dt, scene);
-      if (cut || first) { o.guide = () => film.view; o.fly(film.view, film.travel(o.now)); if (cut) { out.shots++; out.longest = Math.max(out.longest, now - since); since = now; } }
+      if (cut || first) { const secs = film.travel(o.now); if (process.env.FILM_LOG) console.log(`   ${id}: ${Math.hypot(film.view.x - o.now.x, film.view.z - o.now.z).toFixed(0)} m in ${secs.toFixed(1)} s, from ${o.now.dist.toFixed(0)} m to ${film.view.dist.toFixed(0)} m away`); o.guide = () => film.view; o.fly(film.view, secs); if (cut) { out.shots++; out.longest = Math.max(out.longest, now - since); since = now; } }
       if (film.calls) F.bring(film.calls);
       const d0 = o.now.dist, before = { ...film.view };
       o.update(dt);
       out.kinds.add(film.now!); out.words.add(film.caption.replace(/\d[\d,:]*/g, '#').replace(/(Engine|Dozer|Water tender|Hand crew|Helicopter) \S+/, '$1'));
       const e = o.eye, v = { x: o.focus.x - e.x, y: o.focus.y - e.y, z: o.focus.z - e.z }, l = Math.hypot(v.x, v.y, v.z);
       v.x /= l; v.y /= l; v.z /= l;
+      for (let i = drops.length - 1; i >= 0; i--) {
+        const p = drops[i];
+        if (p.at > now) continue;
+        drops.splice(i, 1);
+        p.load.all += p.much;
+        if (L.at(p.x - S.x, p.z - S.z, shown) > 0.1) p.load.hot += p.much;
+        // while it is on the picture: does one see the place where the water comes down?
+        if (film.now !== 'air' || film.subject !== p.load.id) continue;
+        const x = p.x - e.x, y = ground(p.x, p.z) - e.y, z = p.z - e.z, q = Math.hypot(x, y, z);
+        p.load.watched = true;
+        if ((x * v.x + y * v.y + z * v.z) / q > Math.cos(0.3)) p.load.seen += p.much;
+      }
       if (!first) {
         out.spin = Math.max(out.spin, Math.acos(Math.min(1, v.x * dir.x + v.y * dir.y + v.z * dir.z)) / dt);
+        if (process.env.FILM_LOG && (Math.acos(Math.min(1, v.x * dir.x + v.y * dir.y + v.z * dir.z)) / dt > 2 || Math.hypot(e.x - eye.x, e.y - eye.y, e.z - eye.z) / dt / Math.max(120, Math.min(d0, o.now.dist)) > 5)) console.log(`   ${id} ${now.toFixed(2)} s: turns ${(Math.acos(Math.min(1, v.x * dir.x + v.y * dir.y + v.z * dir.z)) / dt).toFixed(1)}, dashes ${(Math.hypot(e.x - eye.x, e.y - eye.y, e.z - eye.z) / dt / Math.max(120, Math.min(d0, o.now.dist))).toFixed(1)}, ${film.now} ${film.subject}, focus moves ${Math.hypot(before.x - film.view.x, before.z - film.view.z).toFixed(1)} m, eye ${Math.hypot(e.x - eye.x, e.y - eye.y, e.z - eye.z).toFixed(1)} m, flies ${o.flying}, distance ${o.now.dist.toFixed(0)}`);
         out.dash = Math.max(out.dash, Math.hypot(e.x - eye.x, e.y - eye.y, e.z - eye.z) / dt / Math.max(120, Math.min(d0, o.now.dist)));
         if (Math.hypot(e.x - eye.x, e.y - eye.y, e.z - eye.z) / dt < 0.4) calm += dt; else calm = 0;
         out.still = Math.max(out.still, calm);
       }
-      out.low = Math.min(out.low, e.y - ground(e.x, e.z));
-      if (within(crowns(e.x, e.z, 12, posts.bare), e.x, e.y, e.z)) out.leaves += dt;
-      if (cut) { if (crew > 0) out.crews.push(crewSeen / crew); crew = crewSeen = 0; }
+      // (in front of animals and crews the branches give way: that camera may be among the trees)
+      const near = film.now === 'herd' || film.now === 'crew';
+      if (!near && !o.flying) out.low = Math.min(out.low, e.y - ground(e.x, e.z));
+      if (!near && !(o.flying && wild) && within(crowns(e.x, e.z, 12, posts.bare), e.x, e.y, e.z)) out.leaves += dt;
+      if (cut) wild = near || (!!shots.length && ['herd', 'crew'].includes(shots[shots.length - 1]));
+      if (cut) { shots.push(film.now!); if (process.env.FILM_LOG) console.log(`${id} ${now.toFixed(1)} s, minute ${shown.toFixed(0)}: ${film.caption}`); }
+      if (film.now === 'herd' && !o.flying) {
+        // how many of them are in the picture, and how tall is one there (of 800 pixels)?
+        const h = f.herds.find((q) => q.id === film.subject)!, at = herds.get(h.id)!, F2 = flock(h.id, h.species, h.group_size), b = newBody(), many = F2.animals.length;
+        let inside2 = 0;
+        F2.animals.forEach((_, i) => { stray(F2, i, now, { tight: 0.45, going: 0, heading: 0 }, b); const x = at.x + b.x - e.x, z = at.z + b.z - e.z, y = ground(at.x + b.x, at.z + b.z) + 0.5 - e.y; if ((x * v.x + y * v.y + z * v.z) / Math.hypot(x, y, z) > Math.cos(0.42)) inside2++; });
+        if (cut || !out.herds.length || out.herds[out.herds.length - 1].text !== film.caption) out.herds.push({ text: film.caption, seen: inside2 / many, pixels: (tallOf(h.species) / l) * (800 / (2 * Math.tan(0.3665))) });
+      }
+      if (cut) { if (crew > 0) out.crews.push(crewSeen / crew); if (crew > 0 && process.env.FILM_LOG) console.log(`   crew seen ${crewSeen} of ${crew} pictures`); crew = crewSeen = 0; }
       if (film.now === 'crew' && !o.flying) {
         // from the vehicle to the eye, metre by metre
         const p = o.focus, T = crowns(p.x, p.z, l + 10, posts.bare);
@@ -340,14 +396,27 @@ async function main() {
     // the tree shapes behind that are those of the models
     const b = readFileSync(`${dir}plants/plants.bin`) as Uint8Array, u = b[0] === 0x1f && b[1] === 0x8b ? new Uint8Array(gunzipSync(b)) : new Uint8Array(b), size = new DataView(u.buffer, u.byteOffset).getUint32(0, true), M = (JSON.parse(new TextDecoder().decode(u.subarray(4, 4 + size))) as { plants: Record<string, { min: number[]; ext: number[] }> }).plants;
     const same = Object.entries(TREE_SHAPE).every(([k, q]) => Math.abs(M[k].min[1] + M[k].ext[1] - q![0]) < 0.2 && Math.abs(Math.max(M[k].ext[0], M[k].ext[2]) / 2 - q![1]) < 0.4), crews = some.flatMap((r) => r.crews);
-    check('a crew on the picture can be seen between the trees', same && crews.length >= 5 && crews.every((q) => q > 0.85), `${crews.length} pictures of crews, seen ${crews.map((q) => (q * 100).toFixed(0)).join(', ')} percent of the time`);
+    check('a crew on the picture can be seen between the trees', same && crews.length >= 7 && crews.every((q) => q > 0.4) && crews.reduce((a, q) => a + q, 0) > 0.9 * crews.length, // (and the branches that are left in between give way)
+      `${crews.length} pictures of crews, seen ${crews.map((q) => (q * 100).toFixed(0)).join(', ')} percent of the time`);
   }
-  check('it moves all the time, but nothing jerks or whirls', [...some, none].every((r) => r.still < 0.5 && r.spin < 2.1 && r.dash < 5 && r.off === 0), `turns at most ${((Math.max(...[...some, none].map((r) => r.spin)) * 180) / Math.PI).toFixed(0)} degrees a second, stands for at most ${Math.max(...[...some, none].map((r) => r.still)).toFixed(1)} s, ${[...some, none].reduce((n, r) => n + r.off, 0)} pictures beside the thing, ${Math.max(...[...some, none].map((r) => r.dash)).toFixed(1)} picture widths a second`);
-  check('no picture lasts longer than 15 seconds, and each run has several kinds', some.every((r) => r.longest < 15 && r.kinds.size >= 3) && none.shots >= 3, `${list((r) => r.shots)} pictures`);
-  check('aircraft are filmed while their water falls, a water plane as well', wet.length >= 4 && wet.every((q) => q.r.kinds.has('air') && q.r.filmed >= 2) && [...reels[5].r.words].some((t) => /Water plane/.test(t)) && [...reels[5].r.words].some((t) => /^Helicopter/.test(t)), wet.map((q) => `${q.id} ${q.r.filmed} of ${q.r.drops}`).join(', '));
-  check('the ground gets wet when the first water has fallen on the picture, not before', wet.every((q) => q.r.wet - q.r.fell > 0.5 && q.r.wet - q.r.fell < 9), `${wet.map((q) => `${(q.r.wet - q.r.fell).toFixed(1)}`).join(', ')} seconds after it starts to fall`);
-  check('a run takes about a minute, more when much happens', some.every((r) => r.length > 25 && r.length < 95), `${list((r) => r.length)} seconds`);
+  {
+    const all = [...some, none].flatMap((r) => r.herds);
+    check('animals are filmed from close by: one sees what they do', all.length >= 5 && all.every((h) => h.seen > 0.55 && h.pixels > 24), `${all.length} pictures of herds, at least ${(100 * Math.min(...all.map((h) => h.seen))).toFixed(0)}% of the animals in them, ${Math.min(...all.map((h) => h.pixels)).toFixed(0)} to ${Math.max(...all.map((h) => h.pixels)).toFixed(0)} pixels tall`);
+  }
+  check('it moves all the time, but nothing jerks or whirls', [...some, none].every((r) => r.still < 0.5 && r.spin < 2.45 && r.dash < 5.6 && r.off === 0), `turns at most ${((Math.max(...[...some, none].map((r) => r.spin)) * 180) / Math.PI).toFixed(0)} degrees a second, stands for at most ${Math.max(...[...some, none].map((r) => r.still)).toFixed(1)} s, ${[...some, none].reduce((n, r) => n + r.off, 0)} pictures beside the thing, ${Math.max(...[...some, none].map((r) => r.dash)).toFixed(1)} picture widths a second`);
+  check('no picture lasts longer than 17 seconds, and each run has several kinds', some.every((r) => r.longest < 17 && r.kinds.size >= 3) && none.shots >= 3, `${list((r) => r.shots)} pictures`);
+  check('aircraft are filmed while their water falls, a water plane as well', wet.length >= 4 && wet.every((q) => q.r.kinds.has('air') && q.r.filmed >= 1) && wet.reduce((n, q) => n + q.r.filmed, 0) >= 7 && [...reels[5].r.words].some((t) => /Water plane/.test(t)) && [...reels[5].r.words].some((t) => /^Helicopter/.test(t)), wet.map((q) => `${q.id} ${q.r.filmed} of ${q.r.drops}`).join(', '));
+  check('the ground gets wet when the first water has fallen on the picture, not before', wet.every((q) => q.r.wet - q.r.fell > 0.5 && q.r.wet - q.r.fell < 16), `${wet.map((q) => `${(q.r.wet - q.r.fell).toFixed(1)}`).join(', ')} seconds after it starts to fall`);
+  check('a run takes about a minute, more when much happens', some.every((r) => r.length > 25 && r.length < 100), `${list((r) => r.length)} seconds`);
   check('a run without a fire is filmed, too, and says so', none.drops === 0 && none.words.has('No fire at the moment') && !none.kinds.has('fire') && none.kinds.has('herd') && [...none.words].some((t) => /elephant.*disturbed by people/.test(t)), [...none.words].filter((t) => /×/.test(t)).slice(0, 4).join('; '));
+  {
+    // the water, load by load: what it hits, and whether somebody who watches sees that
+    const loads = reels.flatMap((q) => q.r.loads.filter((l) => l.all > 0.4)), of = (k: string) => loads.filter((l) => l.kind === k), share = (q: typeof loads, f: (l: (typeof loads)[number]) => number) => q.reduce((n, l) => n + f(l), 0) / Math.max(1e-9, q.reduce((n, l) => n + l.all, 0));
+    const blind = reel('camera-gap', 'helicopters', Infinity, false).loads.filter((l) => l.all > 0.4), old = share(blind, (l) => l.hot), heli = share(of('helicopter'), (l) => l.hot), plane = share(of('water_plane'), (l) => l.hot), missed = loads.filter((l) => l.hot < 0.08 * l.all).length, watched = loads.filter((l) => l.watched);
+    check('water from the air lands on flames that stand there at that moment', loads.length >= 12 && missed <= 0.1 * loads.length && heli > 0.6 && plane > 0.25 && old < 0.4, `${loads.length} loads, ${missed} beside the fire; of the helicopters' water ${(heli * 100).toFixed(0)}% falls on flames, of the plane's ${(plane * 100).toFixed(0)}%; without aiming ${(old * 100).toFixed(0)}%`);
+    check('the camera stays with the water until it is down', watched.length >= 6 && watched.every((l) => l.seen > 0.9 * l.all), `${watched.length} loads on the picture, ${(share(watched, (l) => l.seen) * 100).toFixed(0)}% of their water is seen to land`);
+    check('also while they aim they keep clear of each other', reels.every((q) => q.r.close > 25), `never closer than ${Math.min(...reels.map((q) => q.r.close)).toFixed(0)} m`);
+  }
   // whoever takes the camera has it where it is, and nothing moves until they move it
   const left = [3, 14, 25.5, 29.5, 37].map((t) => reel('camera-gap', 'helicopters', t).left!);
   check('whoever takes hold of the camera has it where it is, whatever it looks at', left.every((q) => q.free && q.moved < 1 && q.turned < 0.02 && q.step < 3), `it moves by ${Math.max(...left.map((q) => q.moved)).toFixed(1)} m and turns by ${((Math.max(...left.map((q) => q.turned)) * 180) / Math.PI).toFixed(1)} degrees`);

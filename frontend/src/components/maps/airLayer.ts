@@ -1,13 +1,16 @@
 // Aircraft on the 2D map: the way to their reservoir, the places where their last loads fell, and the aircraft themselves. They fly
-// as in the 3D view (three/flights.ts): real places, at a pace the eye can follow. Where water fell is what the simulation says.
+// as in the 3D view (three/flights.ts): real places, at a pace the eye can follow, and they let their water go over flames that this map
+// shows just then (three/aim.ts). The blue rings are the places where water fell in the simulation.
 import { Marker, type GeoJSONSource, type Map as MLMap } from 'maplibre-gl';
 import type { Feature } from 'geojson';
 import { GRID } from '../../config';
 import { airColor, airDoing } from '../../modes/Simulation';
 import type { AircraftKind, Frame, WaterDrop } from '../../sim/types';
 import { C } from '../../theme';
+import { release, type Aimed } from '../../three/aim';
 import { Flights, lakeOf, type Flight } from '../../three/flights';
 import { cellCenter } from '../../utils/geo';
+import type { FireLayer } from './fireLayer';
 import { iconPin } from './pinHtml';
 
 /** The place of a reservoir as [row, col]; it lies far outside the study area. */
@@ -27,13 +30,17 @@ export class AirLayer {
   private flights = new Flights();
   /** the aircraft of the last picture, for the film camera (film2d.ts) */
   now: readonly Flight[] = [];
+  /** what each of them aims at, in metres from the study area's north-west corner */
+  readonly aims = new Map<string, Aimed>();
   private marks = new Map<string, { m: Marker; html: string }>();
   private raf = 0; private last = 0; private hidden = false; private some = false; private step = -1; private gone = false;
 
-  /** before: layer of the map under which the ways and marks are drawn. */
-  constructor(private map: MLMap, before: string) {
+  /** before: layer of the map under which the ways and marks are drawn; fire: the fire they fight. */
+  constructor(private map: MLMap, before: string, private fire: FireLayer) {
     layers.set(map, this);
     this.flights.still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    fire.waits = (first) => ({ until: this.flights.until(first), pours: this.flights.pours });
+    this.flights.aim = (v, near, secs, dir, look) => release({ flames: fire.flames, cell: GRID.cellMeters, minute: (s, falls) => fire.glide.in(s, falls, fire.hold().until), speed: this.flights.speed, wind: null }, v, near, secs, dir, this.aims, look);
     for (const id of ['airways', 'airdrops']) map.addSource(id, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
     map.addLayer({ id: 'airways-edge', type: 'line', source: 'airways', paint: { 'line-color': '#0b1016', 'line-width': 4.2, 'line-opacity': 0.4 } }, before);
     map.addLayer({ id: 'airways', type: 'line', source: 'airways', paint: { 'line-color': C.blue, 'line-width': 2, 'line-opacity': 0.9, 'line-dasharray': FLOW[0] } }, before);
@@ -55,8 +62,9 @@ export class AirLayer {
     if (!this.some) { this.now = []; for (const id of this.marks.keys()) this.drop(id); }
     this.run();
   }
-  /** Seconds of a round that pass in one second. */
+  /** Seconds of a round that pass in one second; and water is falling. */
   get speed() { return this.flights.speed; }
+  get pours() { return this.flights.pours; }
   /** Somebody looks at this one now. */
   bring(id: string) { this.flights.bring(id); }
   /** Rests while the 3D view covers the map. */
@@ -72,6 +80,8 @@ export class AirLayer {
     this.last = now;
     this.now = list;
     for (const x of list) this.show(x);
+    // where it falls, the flames go down
+    if (!this.flights.still) for (const x of list) if (x.falls > 0.2) this.fire.water.add((x.col + 0.5) * GRID.cellMeters, (x.row + 0.5) * GRID.cellMeters, x.v.kind === 'helicopter' ? 15 : 19);
     // the water runs from the reservoir to the fire
     const step = this.flights.still ? 0 : Math.floor(now / 70) % STEPS;
     if (step !== this.step && list.some((x) => x.v.target)) { this.step = step; this.map.setPaintProperty('airways', 'line-dasharray', FLOW[step]); }

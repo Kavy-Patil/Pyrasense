@@ -357,7 +357,7 @@ Panels that need a selection show an empty state with a one-line next step. Load
 - Transitions name their properties; nothing uses `transition: all` or animates width, height, top or left.
 - Nothing animates on keyboard actions. Data does not re-animate on mount; numbers move only when a user action changes them.
 - The story's scroll reveals run only when JavaScript has loaded, so content is never hidden at rest.
-- The film camera of a run is the one thing that moves a map without being asked each time. It glides: no cuts, no jerks, at most about 100 degrees a second, 15 seconds a picture at most, above the trees. Whoever touches the map has it at once.
+- The film camera of a run is the one thing that moves a map without being asked each time. It glides: no cuts, no jerks, 17 seconds a picture at most, above the trees, and it turns by about 100 degrees a second at most (up to 140 for a moment when it leaves somebody at work for an aircraft that is about to drop its water). Only with animals and with crews it goes down among them, to 14 to 30 m, and branches in front of them give way. A crew stays on the picture for four seconds at least once the camera is there. Whoever touches the map has it at once.
 - With reduced motion: movement, loops and scaling stop. The film camera then only goes to the fire once. Short colour and opacity fades remain because they explain what changed.
 
 ## Do's and Don'ts
@@ -379,7 +379,7 @@ Panels that need a selection show an empty state with a one-line next step. Load
 - Don't use uppercase tracked labels, eyebrows or numbered section labels.
 - Don't nest cards inside cards.
 - Don't show a success state the system did not reach, or a metric it did not measure.
-- Don't let the picture claim more than the run: where aircraft fly fewer rounds than are counted, the legend says so. Water falls on the picture before the ground under it gets wet.
+- Don't let the picture claim more than the run: where aircraft fly fewer rounds than are counted, the legend says so. Water falls on the picture before the ground under it gets wet. Flames that go down under falling water come back after a while where the simulation still has a fire.
 
 ## Responsive Behavior
 

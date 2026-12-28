@@ -3,7 +3,10 @@
 // flicker are there so that the picture lives; nothing reads them back.
 import { MercatorCoordinate, type CustomLayerInterface, type CustomRenderMethodInput, type Map as MLMap } from 'maplibre-gl';
 import { GRID } from '../../config';
+import { DOUSE, Doused, WETS } from '../../nilgiris/doused';
+import { Flames } from '../../nilgiris/flames';
 import { fillGaps } from '../../nilgiris/front';
+import { Glide, KEEPS } from '../../three/glide';
 import { cellCorner } from '../../utils/geo';
 
 export interface FirePicture {
@@ -36,6 +39,7 @@ uniform sampler2D uCells, uOther, uHot;
 uniform vec4 uGrid;     // columns, rows, metres per cell, minute shown
 uniform vec4 uWind;     // where it blows (east, south), metres per second, seconds since the start
 uniform vec3 uLook;     // device pixels per pixel, minutes between the fine lines, 1: two strategies side by side
+${DOUSE}
 float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 float noise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + 1.0), f.x), f.y); }
 float fbm(vec2 p) { float a = 0.5, s = 0.0; for (int i = 0; i < 5; i++) { s += a * noise(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p + 7.3; a *= 0.5; } return s; }
@@ -77,12 +81,12 @@ void main() {
       float b = smoothstep(-soft, soft, fireAt(uOther, at + w, other, none).x), both = burnt * b;
       col = vec4(vec3(0.33, 0.17, 0.11) * both + vec3(0.36, 0.72, 0.42) * (burnt - both) + vec3(0.96, 0.33, 0.29) * (b - both), burnt + b - both) * 0.8;
     } else if (f.x > -400.0) {
-      float n = fbm(at / 34.0), m = noise(at / 170.0), left = 1.0 - smoothstep(0.75, 1.1, f.y);
+      float n = fbm(at / 34.0), m = noise(at / 170.0), quiet = uDoused > 0 ? doused(at, (n - 0.5) * 9.0) : 0.0, left = (1.0 - smoothstep(0.75, 1.1, f.y)) * (1.0 - quiet);
       // charcoal, with paler ash where the fuel has burnt out
       vec3 coal = mix(vec3(0.052, 0.045, 0.042), vec3(0.22, 0.195, 0.175), smoothstep(0.32, 0.72, 0.62 * n + 0.38 * m) * smoothstep(0.2, 1.6, f.y));
       float a = burnt * mix(0.76, 0.92, n);
       // where water from the air has put it out: dark, wet earth with a blue rim, and steam for a while
-      float damp = smoothstep(0.3, 0.7, wet.x), rim = 1.0 - smoothstep(0.7, 1.7, abs(wet.x - 0.5) / max(fwidth(wet.x), 1e-4));
+      float damp = max(smoothstep(0.3, 0.7, wet.x), quiet), rim = 1.0 - smoothstep(0.7, 1.7, abs(wet.x - 0.5) / max(fwidth(wet.x), 1e-4));
       coal = mix(coal, mix(vec3(0.075, 0.125, 0.185), vec3(0.20, 0.33, 0.47), smoothstep(0.35, 0.75, 0.6 * n + 0.4 * noise(at / 21.0))), damp * 0.85);
       col = vec4(coal * a, a);
       if (wet.x > 0.02) {
@@ -90,6 +94,7 @@ void main() {
         float fume = damp * burnt * exp(-(uGrid.w - wet.y) / 14.0) * smoothstep(0.42, 0.78, fbm(at / 46.0 - uWind.xy * uWind.w * 0.09)) * 0.8;
         col = col * (1.0 - fume) + vec4(vec3(0.93, 0.95, 0.97) * fume, fume);
       }
+      if (quiet > 0.02) { float fume = quiet * smoothstep(0.3, 0.7, fbm(at / 30.0 - uWind.xy * uWind.w * 0.16)) * 0.85; col = col * (1.0 - fume) + vec4(vec3(0.93, 0.95, 0.97) * fume, fume); }
       if (uLook.y > 0.0) {
         float t = f.z / uLook.y, d = abs(fract(t + 0.5) - 0.5) * uLook.y / f.w;
         float l = (1.0 - smoothstep(0.4 * px, 1.3 * px, d)) * burnt * step(0.5, t) * 0.6;
@@ -126,6 +131,15 @@ void main() {
   o = vec4(col.rgb + light, col.a);
 }`;
 
+/** The noise of FRAG for one place, counted in the same short numbers as the graphics card: by it the edge of the fire is moved on this map. */
+const F = Math.fround, fract = (v: number) => F(v - Math.floor(v));
+const hash = (x: number, y: number) => { const a = fract(F(x * F(0.1031))), b = fract(F(y * F(0.1031))), d = F(F(a * F(b + F(33.33))) + F(F(b * F(a + F(33.33))) + F(a * F(a + F(33.33))))), p = F(a + d), q = F(b + d); return fract(F(F(p + q) * p)); };
+const noise = (x: number, y: number) => { const i = Math.floor(x), j = Math.floor(y); let u = x - i, v = y - j; u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v); const a = hash(i, j), b = hash(i + 1, j), c = hash(i, j + 1), d = hash(i + 1, j + 1); return a + (b - a) * u + (c + (d - c) * u - a - (b - a) * u) * v; };
+export const ragged = (x: number, z: number, out: { x: number; z: number }) => {
+  out.x = (noise(x / 130, z / 130) - 0.5) * 84 + (noise(x / 37 + 5.1, z / 37 + 5.1) - 0.5) * 30;
+  out.z = (noise(x / 130 + 19.7, z / 130 + 19.7) - 0.5) * 84 + (noise(x / 37 + 41.3, z / 37 + 41.3) - 0.5) * 30;
+};
+
 export class FireLayer implements CustomLayerInterface {
   readonly id = 'fire';
   readonly type = 'custom' as const;
@@ -138,9 +152,14 @@ export class FireLayer implements CustomLayerInterface {
   private at: Record<string, WebGLUniformLocation | null> = {};
   private pic: FirePicture | null = null;
   private time: Float32Array = new Float32Array(N); private known: Uint8Array = new Uint8Array(N); private stay = new Float32Array(N);
-  private fresh = false; private heatAt = NaN; private alight = false;
-  /** minute on the picture, the one the simulation is at, and how fast the first follows */
-  private shown = 0; private goal = 0; private pace = 0; private told = 0; private last = 0;
+  private fresh = false; private has = false; private kept = 0; private heatAt = NaN; private alight = false;
+  private last = 0;
+  /** the minute on the picture; where flames stand on it, for one place at a time; and where water has just beaten them down */
+  readonly glide = new Glide(); readonly flames = new Flames(rows, cols, cellMeters, ragged); readonly water = new Doused();
+  /** set by the aircraft on this map: the minute that the picture must not pass before their first water has fallen, and whether water is falling */
+  waits: ((first: number) => { until: number; pours: boolean }) | null = null;
+  /** minute of the first water in the simulation */
+  private first = Infinity;
   private start = performance.now(); private timer = 0; private hidden = false;
   private still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   /** the study area and its surroundings on the map: mercator x, y and the place in cells */
@@ -155,7 +174,7 @@ export class FireLayer implements CustomLayerInterface {
       gl.bindAttribLocation(p, 0, 'aClip'); gl.bindAttribLocation(p, 1, 'aAt'); gl.linkProgram(p);
       if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) ?? 'program');
       this.prog = p;
-      for (const u of ['uCells', 'uOther', 'uHot', 'uGrid', 'uWind', 'uLook']) this.at[u] = gl.getUniformLocation(p, u);
+      for (const u of ['uCells', 'uOther', 'uHot', 'uGrid', 'uWind', 'uLook', 'uDouse', 'uDoused']) this.at[u] = gl.getUniformLocation(p, u);
     } catch (e) { console.warn('The fire cannot be drawn on the 2D map.', e); return; }
     this.vao = gl.createVertexArray(); this.buf = gl.createBuffer();
     gl.bindVertexArray(this.vao); gl.bindBuffer(gl.ARRAY_BUFFER, this.buf);
@@ -171,6 +190,7 @@ export class FireLayer implements CustomLayerInterface {
       return t;
     });
     this.fresh = true;
+    this.flames.doused = (x, z) => this.water.at(x, z);
   }
 
   onRemove(_map: MLMap, gl: WebGL2RenderingContext) {
@@ -182,33 +202,35 @@ export class FireLayer implements CustomLayerInterface {
 
   /** What to show; null for no fire. While the simulation plays, the picture glides from step to step instead of jumping. */
   set(p: FirePicture | null) {
-    const was = this.pic, now = performance.now(), before = this.goal;
+    const was = this.pic, now = performance.now() / 1000, G = this.glide, before = G.goal;
     this.pic = p;
     if (p) {
-      if (!was || this.still || p.minute < before || p.minute - before > 25) { this.shown = this.goal = p.minute; this.pace = 0; } else if (p.minute > before) {
-        this.goal = p.minute; this.pace = (p.minute - this.shown) / Math.min(1.2, Math.max(0.05, (now - this.told) / 1000));
-      }
-      if (p.minute !== before || !was) this.told = now;
+      if (!was || this.still || this.hidden || p.minute < before || p.minute - before > 25) { G.jump(p.minute); this.water.clear(); this.has = false; } else if (p.minute > before) G.follow(p.minute, now);
+      if (p.minute !== before || !was) G.mark(now);
+      this.first = Infinity;
+      if (p.wet) for (let k = 0; k < N; k++) if (p.wet[k] < this.first) this.first = p.wet[k];
       this.fresh = true;
     }
     if (p || was) this.map?.triggerRepaint();
   }
   /** Flames and smoke rest while the 3D view covers the map. */
-  cover(hidden: boolean) { this.hidden = hidden; if (!hidden) this.map?.triggerRepaint(); }
+  cover(hidden: boolean) { this.hidden = hidden; if (!hidden) { this.glide.jump(this.glide.goal); this.map?.triggerRepaint(); } }
+  /** How long the picture still waits, and for what. */
+  hold() { return this.waits?.(this.first) ?? { until: Infinity, pours: false }; }
 
   private cells(gl: WebGL2RenderingContext, unit: number, arrival: ArrayLike<number>, keep: boolean) {
     const g = fillGaps(arrival, rows, cols), d = new Float32Array(N * 4), { stay, wet } = this.pic!;
     for (let k = 0; k < N; k++) { d[k * 4] = g.time[k]; d[k * 4 + 1] = g.known[k]; d[k * 4 + 2] = stay[k]; d[k * 4 + 3] = keep && wet && wet[k] < Infinity ? wet[k] : 1e9; if (keep) this.stay[k] = stay[k]; }
-    if (keep) { this.time = g.time; this.known = g.known; }
+    if (keep) { this.time = g.time; this.known = g.known; this.flames.set(g.time, g.known, stay); }
     gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, this.tex[unit]);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, cols, rows, 0, gl.RGBA, gl.FLOAT, d);
   }
   /** Where something burns at the moment, and how fiercely. */
   private heat(gl: WebGL2RenderingContext) {
     const d = new Uint8Array(N);
-    this.alight = false; this.heatAt = this.shown;
+    this.alight = false; this.heatAt = this.glide.shown;
     for (let k = 0; k < N; k++) {
-      const a = this.shown - this.time[k], end = this.stay[k] * 1.15;
+      const a = this.heatAt - this.time[k], end = this.stay[k] * 1.15;
       if (!this.known[k] || a < 0 || a >= end) continue;
       d[k] = 255 * (a < 25 ? 1 : 0.4 * (1 - a / end) + 0.08); this.alight = true;
     }
@@ -222,11 +244,15 @@ export class FireLayer implements CustomLayerInterface {
   render(gl: WebGL2RenderingContext, o: CustomRenderMethodInput) {
     const p = this.pic;
     if (!p || !this.prog || !this.map) return;
-    const now = performance.now(), dt = Math.min(0.3, (now - this.last) / 1000), left = this.goal - this.shown;
+    const now = performance.now(), dt = Math.min(0.3, (now - this.last) / 1000), G = this.glide, hold = this.hold();
     this.last = now;
-    this.shown = this.pace <= 0 || left <= this.pace * dt ? this.goal : this.shown + this.pace * dt;
-    if (this.fresh) { this.fresh = false; this.cells(gl, 0, p.arrival, true); if (p.other) this.cells(gl, 1, p.other, false); this.heatAt = NaN; }
-    if (!(Math.abs(this.heatAt - this.shown) < 0.8)) this.heat(gl);
+    // (a picture that no run moves on is where it should be)
+    if (G.pace <= 0 && G.behind > 0 && !(hold.until < G.goal)) G.jump(G.goal); else G.step(dt, now / 1000, hold.until, hold.pours);
+    this.water.step(dt);
+    // (what water puts out goes out under it, not a moment before)
+    if (!this.fresh || !hold.pours) this.kept = now / 1000;
+    if (this.fresh && (!hold.pours || !this.has || now / 1000 - this.kept > KEEPS)) { this.fresh = false; this.has = true; this.cells(gl, 0, p.arrival, true); if (p.other) this.cells(gl, 1, p.other, false); this.heatAt = NaN; }
+    if (!(Math.abs(this.heatAt - G.shown) < 0.8)) this.heat(gl);
 
     // the corners are placed here, in double precision: the graphics card counts too coarsely for a whole earth
     const M = o.defaultProjectionData.mainMatrix as ArrayLike<number>, v = new Float32Array(24);
@@ -236,13 +262,14 @@ export class FireLayer implements CustomLayerInterface {
     this.tex.forEach((t, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); });
     const a = ((p.from + 180) * Math.PI) / 180;
     gl.uniform1i(this.at.uCells, 0); gl.uniform1i(this.at.uOther, 1); gl.uniform1i(this.at.uHot, 2);
-    gl.uniform4f(this.at.uGrid, cols, rows, cellMeters, this.shown);
+    gl.uniform4f(this.at.uGrid, cols, rows, cellMeters, G.shown);
+    gl.uniform1i(this.at.uDoused, p.other ? 0 : this.water.count); gl.uniform4fv(this.at.uDouse, this.water.pack.subarray(0, WETS * 4));
     gl.uniform4f(this.at.uWind, Math.sin(a), -Math.cos(a), p.speed, this.still ? 0 : ((now - this.start) / 1000) % 3600);
     gl.uniform3f(this.at.uLook, Math.max(1, gl.drawingBufferWidth / Math.max(1, this.map.getCanvas().clientWidth)), p.every, p.other ? 1 : 0);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     gl.bindVertexArray(null); gl.activeTexture(gl.TEXTURE0);
 
     // flames and smoke move, at a pace that leaves the machine alone
-    if (!this.timer && !this.hidden && (this.shown < this.goal || (this.alight && !this.still && !p.other))) this.timer = window.setTimeout(() => { this.timer = 0; if (!this.hidden) this.map?.triggerRepaint(); }, 45);
+    if (!this.timer && !this.hidden && (G.behind > 0 || (this.alight && !this.still && !p.other))) this.timer = window.setTimeout(() => { this.timer = 0; if (!this.hidden) this.map?.triggerRepaint(); }, 45);
   }
 }

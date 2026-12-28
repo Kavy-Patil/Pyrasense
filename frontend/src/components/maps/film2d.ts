@@ -5,12 +5,14 @@ import { GRID } from '../../config';
 import type { Engine } from '../../sim/engine';
 import type { Frame } from '../../sim/types';
 import { Film } from '../../three/film';
+import type { Hit } from '../../nilgiris/flames';
 import type { Flight } from '../../three/flights';
 import { cellCenter } from '../../utils/geo';
 import { BY_HAND } from './look';
 
 interface Told { frame: Frame; engine: Engine; truth: boolean; over: boolean; startUtc: string }
-interface Hooks { flights: () => { list: readonly Flight[]; speed: number }; onStop: () => void; onBeat: (ms: number | null) => void; onCaption: (text: string) => void }
+/** picture: the minute the map shows, how far that is behind the run, and whether it waits for the first water. */
+interface Hooks { flights: () => { list: readonly Flight[]; speed: number; pours: boolean; aims: ReadonlyMap<string, Hit> }; picture: () => { minute: number; behind: number; late: boolean }; onStop: () => void; onBeat: (ms: number | null) => void; onCaption: (text: string) => void }
 
 /** Goes to a value without overshooting: [value, speed] a moment later. time: seconds it takes, roughly. */
 const glide = (p: number, v: number, to: number, time: number, dt: number): [number, number] => { const w = 2 / time, x = w * dt, e = 1 / (1 + x + 0.48 * x * x + 0.235 * x ** 3), d = p - to, t = (v + w * d) * dt; return [to + (d + t) * e, (v - w * t) * e]; };
@@ -52,11 +54,11 @@ export class MapFilm {
   };
 
   private step(dt: number, { frame, engine: e, truth, over, startUtc }: Told) {
-    const m = GRID.cellMeters, D = this.director, sky = this.hooks.flights(), H = Math.max(200, this.map.getContainer().clientHeight);
+    const m = GRID.cellMeters, D = this.director, sky = this.hooks.flights(), pic = this.hooks.picture(), half = m / 2, H = Math.max(200, this.map.getContainer().clientHeight);
     const scene = D.see({
-      frame, minute: frame.t_min, over, truth, ignitions: e.ignitions, startUtc, arrival: e.w.fire.arrival, stay: e.w.fire.stay(), wet: e.w.drops.length ? e.w.fire.outAt : null,
+      frame, minute: pic.minute, over, truth, ignitions: e.ignitions, startUtc, arrival: e.w.fire.arrival, stay: e.w.fire.stay(), wet: e.w.drops.length ? e.w.fire.outAt : null,
       rows: GRID.rows, cols: GRID.cols, cell: m, at: (row, col) => ({ x: col * m, z: row * m }), spread: () => 20, open: () => true, from: (_x, _z, _far, _half, yaw) => ({ yaw, pitch: 0.55 }), // no tree stands in the way on a map
-      sky: sky.list.map((f) => ({ f, x: f.col * m, y: f.height, z: f.row * m })), pace: sky.speed, wide: 1, ground: () => 0,
+      sky: sky.list.map((f) => { const h = sky.aims.get(f.v.id); return { f, x: f.col * m, y: f.height, z: f.row * m, ...(h && { mark: { x: h.x - half, z: h.z - half } }) }; }), pace: sky.speed, pours: sky.pours, behind: pic.behind, late: pic.late, wide: 1, ground: () => 0,
     });
     if (this.still) {
       // without movement: once to the fire, and the rest is up to the viewer

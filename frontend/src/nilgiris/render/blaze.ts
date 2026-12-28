@@ -20,6 +20,7 @@ uniform mat4 projectionMatrix;
 uniform vec3 uEye;
 uniform float uPixel;
 uniform vec4 uBlow; // where the wind blows to, metres per second, time
+uniform vec4 uFlare[4]; // where the fire is about to be attacked from the air: place, metres, how much
 ${BURN}
 ${HEIGHT}
 out vec3 vA;
@@ -37,7 +38,10 @@ void main() {
   gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
   vec4 r = rnd(vec2(position.z + 1.7, iA.w * 977.0)), s = rnd(vec2(iA.w * 731.0 + 3.0, position.z * 3.1 + 5.0));
   vec2 foot = iA.xy + (vec2(mod(position.z, ${ROW}.0), floor(position.z / ${ROW}.0)) + 0.1 + 0.8 * r.xy) / ${ROW}.0 * iA.z, p = uEye.xz + foot;
-  float heat = burnAt(p).w;
+  float heat = burnAt(p).w, flare = 0.0;
+  // what an aircraft aims at burns high enough to be seen; only where something burns anyway
+  for (int i = 0; i < 4; i++) flare = max(flare, uFlare[i].w * (1.0 - smoothstep(uFlare[i].z * 0.45, uFlare[i].z, distance(p, uFlare[i].xy))));
+  if (heat > 0.03) heat = min(1.0, heat * (1.0 + 1.5 * flare) + 0.22 * flare); else flare = 0.0;
   // as many flames as the fire is fierce, each flaring up and dying down
   float beat = 0.78 + 0.22 * sin(uBlow.w * (0.7 + 1.4 * s.x) + s.y * 40.0);
   if (min(1.0, heat * 2.2) * beat < 0.05 + 0.82 * r.z) return;
@@ -53,6 +57,9 @@ void main() {
   vec2 tree = floor(p / 9.0); vec4 t = rnd(tree + 0.5);
   if (CROWN[kind] > 0.0 && heat > 0.2 && t.x < 0.6 * (1.0 - smoothstep(0.45, 0.8, heat)) && distance(p, (tree + 0.25 + 0.5 * t.yz) * 9.0) < max(3.0, iA.z * 0.16)) { own = CROWN[kind] * (0.55 + 0.45 * r.w) * beat; lift = CROWN[kind] * (0.1 + 0.6 * s.z); }
   at.y += lift;
+  // there single trees burn up to their crowns as well
+  own *= 1.0 + 0.7 * flare;
+  if (CROWN[kind] > 0.0 && fract(s.w * 9.1) < 0.34 * flare) own = max(own, CROWN[kind] * (0.45 + 0.5 * r.w) * beat);
   // from afar one flame stands for its neighbours, or it would be thinner than a pixel
   float tall = max(own, uPixel * d * 4.5), wide = min(max(tall * 0.54, iA.z / ${ROW}.0 * 1.25), tall * 1.7);
   vec3 v = -at / max(d, 0.01), side = normalize(vec3(v.z, 0.0, -v.x) + vec3(1e-5, 0.0, 0.0)), up = normalize(mix(vec3(0.0, 1.0, 0.0), cross(v, side), 0.8 * smoothstep(0.45, 0.95, v.y)));
@@ -161,6 +168,9 @@ export class Blaze {
   private blow = { value: new THREE.Vector4(1, 0, 2, 0) };
   private power = { value: 2.6 };
   private dark = { value: 0.3 };
+  /** places that are about to be attacked from the air: there the flames are drawn higher, by k from 0 to 1 */
+  readonly flares: { x: number; z: number; r: number; k: number }[] = [];
+  private flare = { value: Array.from({ length: 4 }, () => new THREE.Vector4()) };
   private cells: { x: number; y: number; z: number; heat: number; k: number; slope: number }[] = [];
   private seen = NaN; private version = -1; private total = 0;
   private frustum = new THREE.Frustum(); private ball = new THREE.Sphere();
@@ -200,7 +210,7 @@ export class Blaze {
     this.patch = new THREE.InstancedBufferAttribute(new Float32Array(PATCHES * 4), 4).setUsage(THREE.DynamicDrawUsage) as THREE.InstancedBufferAttribute;
     g.setAttribute('iA', this.patch); g.instanceCount = 0; g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e6);
     const over: THREE.ShaderMaterialParameters = { transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor };
-    const fm = shader(this.frame, FLAME_VERT, FLAME_FRAG, { ...this.shared, uFlame: { value: atlas.tex }, uBlow: this.blow, uPower: this.power }, over);
+    const fm = shader(this.frame, FLAME_VERT, FLAME_FRAG, { ...this.shared, uFlame: { value: atlas.tex }, uBlow: this.blow, uPower: this.power, uFlare: this.flare }, over);
     this.flames = new THREE.Mesh(g, fm);
     const q = new THREE.InstancedBufferGeometry();
     q.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 1, -1, 1, 1, -1, 1]), 2)); q.setIndex([0, 1, 2, 0, 2, 3]);
@@ -245,6 +255,7 @@ export class Blaze {
   update(cam: THREE.PerspectiveCamera, dt: number, real: number, wind: { x: number; z: number }, lapse: number, still = false) {
     if (!this.flames || !this.smoke) return;
     this.look2();
+    this.flare.value.forEach((v, i) => { const f = this.flares[i]; if (f) v.set(f.x, f.z, f.r, f.k); else v.set(0, 0, 1, 0); });
     // the wind of a new hour takes over within a few seconds
     const B = this.blow.value, k = this.fresh ? 1 : 1 - Math.exp(-dt * 0.7), vx = B.x * B.z + (wind.x - B.x * B.z) * k, vz = B.y * B.z + (wind.z - B.y * B.z) * k, v = Math.hypot(vx, vz);
     if (v > 0.01) B.set(vx / v, vz / v, v, real % 3600); else B.set(B.x, B.y, 0.01, real % 3600);

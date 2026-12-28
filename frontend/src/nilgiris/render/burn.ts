@@ -2,6 +2,8 @@
 // fuel is gone, where ground has been cleared and where flames stand. Ground, plants, grass and flames all read this one
 // picture, so they always agree on what has burnt. It only smooths the simulation's arrival times; it adds no fire of its own.
 import * as THREE from 'three';
+import { DOUSE, Doused } from '../doused';
+import { Flames } from '../flames';
 import { fillGaps } from '../front';
 import type { Frame } from './frame';
 import { HEAD } from './glsl';
@@ -41,6 +43,7 @@ const MOST = 48;
 
 const FIRE_FRAG = /* glsl */ `
 in vec2 vUv; out vec4 o;
+${DOUSE}
 uniform sampler2D uCells;  // minute the fire arrives (guessed where it never does), 1 where it does, minutes a place burns
 uniform sampler2D uNoise;
 uniform vec4 uGrid;        // columns, rows, metres per cell, minute shown
@@ -78,13 +81,14 @@ void main() {
   float fierce = smoothstep(0.4, 9.0, uGrid.z / max(length(r.yz), 0.01));
   float lead = smoothstep(-2.0, 2.0, front) * (1.0 - smoothstep(4.0 + 7.0 * fierce, 11.0 + 26.0 * fierce, front)) * mix(0.42, 1.0, fierce) * mix(0.65, 1.0, n);
   float rest = 0.17 * step(0.0, front) * (1.0 - smoothstep(0.1, 1.0, gone)) * smoothstep(0.5, 0.74, n);
-  float flames = max(lead, rest) * smoothstep(-1.0, 3.0, edge) * (1.0 - smoothstep(0.85, 1.1, gone)) * smoothstep(-1.0, 3.0, bare);
+  float flames = max(lead, rest) * smoothstep(-1.0, 3.0, edge) * (1.0 - smoothstep(0.85, 1.1, gone)) * smoothstep(-1.0, 3.0, bare) * (1.0 - doused(at, (n - 0.5) * 7.0));
   o = vec4(clamp(min(front, edge), -90.0, 90.0), clamp(gone, -1.0, 8.0), min(bare, 90.0), flames);
 }`;
 
 const DATA_FRAG = /* glsl */ `
 in vec2 vUv; out vec4 o;
 uniform sampler2D uData; uniform vec4 uGrid;
+${DOUSE}
 void main() {
   vec2 g = vUv * uGrid.xy - 0.5, c = floor(g), f = g - c, f2 = f * f, f3 = f2 * f;
   vec2 W[4] = vec2[4]((1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0, (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0, (1.0 + 3.0 * f + 3.0 * f2 - 3.0 * f3) / 6.0, f3 / 6.0);
@@ -93,6 +97,7 @@ void main() {
     vec4 d = texelFetch(uData, clamp(ivec2(c) + ivec2(i - 1, j - 1), ivec2(0), ivec2(uGrid.xy) - 1), 0);
     o += vec4(d.rgb * d.a, d.a) * W[i].x * W[j].y;
   }
+  o.a = max(o.a, doused(vUv * uGrid.xy * uGrid.z, 0.0) * 0.85); // (without water there are none)
 }`;
 
 /** Draws one shader over a whole picture, again and again. */
@@ -133,6 +138,10 @@ export class Burn {
   private soaked = { value: 0 };
   private drawn = NaN; private dirty = true; private dataDirty = true;
   private strips: Strip[] = [];
+  /** where flames stand on this picture, for one place at a time */
+  readonly flames: Flames;
+  /** where water has just beaten them down */
+  private water = new Doused(); private waters = { value: 0 }; private tinted = false; private wetGround = false;
 
   constructor(frame: Frame, study: Study, size = 1024) {
     this.study = study;
@@ -142,8 +151,12 @@ export class Burn {
     this.target = new THREE.WebGLArrayRenderTarget(size, size, 2, { type: THREE.HalfFloatType, format: THREE.RGBAFormat, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: true, depthBuffer: false });
     this.target.texture.anisotropy = 4;
     const grid = { value: new THREE.Vector4(cols, rows, cell, 0) };
-    this.fire = new Painter(FIRE_FRAG, { uCells: { value: this.cells }, uNoise: frame.u.uCloudMap, uGrid: grid, uStrip: { value: Array.from({ length: MOST }, () => new THREE.Vector4()) }, uWide: { value: new Array<number>(MOST).fill(0) }, uStrips: { value: 0 } });
-    this.paint = new Painter(DATA_FRAG, { uData: { value: this.data }, uGrid: grid });
+    this.flames = new Flames(rows, cols, cell, (cols * cell) / size);
+    this.flames.cleared = (x, z) => this.bare(x, z);
+    this.flames.doused = (x, z) => this.water.at(x, z);
+    const wet = { uDouse: { value: this.water.pack }, uDoused: this.waters };
+    this.fire = new Painter(FIRE_FRAG, { ...wet, uCells: { value: this.cells }, uNoise: frame.u.uCloudMap, uGrid: grid, uStrip: { value: Array.from({ length: MOST }, () => new THREE.Vector4()) }, uWide: { value: new Array<number>(MOST).fill(0) }, uStrips: { value: 0 } });
+    this.paint = new Painter(DATA_FRAG, { ...wet, uData: { value: this.data }, uGrid: grid });
     frame.u.uBurn = { value: this.target.texture };
     frame.u.uFireLight = { value: this.light };
     frame.u.uSoaked = this.soaked;
@@ -155,6 +168,7 @@ export class Burn {
     const d = this.cells.image.data as Float32Array;
     for (let k = 0; k < this.time.length; k++) { d[k * 4] = this.time[k]; d[k * 4 + 1] = this.known[k]; d[k * 4 + 2] = this.stay[k]; }
     this.cells.needsUpdate = true; this.dirty = true; this.version++;
+    this.flames.set(this.time, this.known, this.stay);
   }
   /** arrival: minute the fire reaches each cell, Infinity where it never does; stay: minutes each cell burns. null: no fire. */
   setFire(arrival: ArrayLike<number> | null, stay: ArrayLike<number>) {
@@ -172,7 +186,7 @@ export class Burn {
   }
   /** Red, green, blue (light values) and strength for every cell, or null for none. soaked: the strength is water on burnt ground instead. */
   setData(rgba: Float32Array | null, soaked = false) {
-    this.soaked.value = soaked ? 1 : 0;
+    this.tinted = !!rgba && !soaked; this.wetGround = soaked; this.soaked.value = soaked || (!this.tinted && this.waters.value) ? 1 : 0;
     const d = this.data.image.data as Float32Array;
     if (rgba) d.set(rgba); else d.fill(0);
     this.data.needsUpdate = true; this.dataDirty = true;
@@ -186,6 +200,27 @@ export class Burn {
     this.strips.forEach((s, i) => { (u.uStrip.value as THREE.Vector4[])[i].set(s.ax - S.x, s.az - S.z, s.bx - S.x, s.bz - S.z); (u.uWide.value as number[])[i] = s.wide; });
     u.uStrips.value = this.strips.length; this.dirty = true;
   }
+
+  /** Metres from the edge of cleared ground, below 0 on it; the place counts from the north-west corner. */
+  private bare(x: number, z: number): number {
+    let far = 90;
+    for (const s of this.strips) {
+      const ax = s.ax - this.study.x, az = s.az - this.study.z, dx = s.bx - s.ax, dz = s.bz - s.az, k = Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / Math.max(0.001, dx * dx + dz * dz)));
+      far = Math.min(far, Math.hypot(x - ax - dx * k, z - az - dz * k) - s.wide);
+    }
+    return far;
+  }
+  /** Water has landed at a place in the region: there it beats the flames down. fine: out of a hose. */
+  douse(x: number, z: number, fine = false) { this.water.add(x - this.study.x, z - this.study.z, fine ? 4.5 : undefined); }
+  /** Lets water work and dry, by dt seconds: after a while flames may come back where the simulation still has a fire. */
+  dry(dt: number) {
+    if (!this.water.step(dt)) return;
+    this.waters.value = this.water.count;
+    if (!this.tinted) this.soaked.value = this.water.count || this.wetGround ? 1 : 0;
+    this.dirty = this.dataDirty = true;
+  }
+  /** No water anywhere, for example after a jump in time. */
+  forget() { this.water.clear(); this.dry(0); }
 
   /** Minutes since the fire arrived at a place (below 0: not yet), or null where it never comes. */
   age(x: number, z: number): number | null {

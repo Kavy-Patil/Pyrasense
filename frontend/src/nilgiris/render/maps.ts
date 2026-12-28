@@ -1,41 +1,11 @@
 // Pictures the shaders need that are made here or filled piece by piece.
 import * as THREE from 'three';
+import { NOISE, noiseBytes } from '../noise';
 
 /** Soft random patterns that repeat without a seam: three cloudy ones and, in the fourth channel, round tree crowns. */
-export function noiseMap(size = 512): THREE.DataTexture {
-  const N = size, out = new Uint8Array(N * N * 4), f = new Float32Array(N * N);
-  let s = 90217;
-  const rnd = () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
-  for (let c = 0; c < 3; c++) {
-    f.fill(0);
-    let cells = c === 2 ? 8 : 4, amp = 1, lo = 1e9, hi = -1e9;
-    for (let o = 0; o < 6; o++, cells *= 2, amp *= 0.55) {
-      const g = new Float32Array(cells * cells).map(() => rnd() * 2 - 1), k = cells / N;
-      const at = new Int32Array(N), nx = new Int32Array(N), w = new Float32Array(N);
-      for (let i = 0; i < N; i++) { const u = i * k, a = Math.floor(u), t = u - a; at[i] = a; nx[i] = (a + 1) % cells; w[i] = t * t * t * (t * (t * 6 - 15) + 10); }
-      for (let y = 0; y < N; y++) {
-        const r0 = at[y] * cells, r1 = nx[y] * cells, v = w[y];
-        for (let x = 0; x < N; x++) {
-          const a = at[x], b = nx[x], u = w[x], p = g[r0 + a] + (g[r0 + b] - g[r0 + a]) * u, q = g[r1 + a] + (g[r1 + b] - g[r1 + a]) * u;
-          f[y * N + x] += (p + (q - p) * v) * amp;
-        }
-      }
-    }
-    for (const v of f) { if (v < lo) lo = v; if (v > hi) hi = v; }
-    for (let i = 0; i < N * N; i++) out[i * 4 + c] = ((f[i] - lo) / (hi - lo)) * 255;
-  }
-  const C = 24, cell = N / C, px = new Float32Array(C * C), py = new Float32Array(C * C), pr = new Float32Array(C * C), pl = new Float32Array(C * C);
-  for (let i = 0; i < C * C; i++) { px[i] = 0.12 + rnd() * 0.76; py[i] = 0.12 + rnd() * 0.76; pr[i] = 0.62 + rnd() * 0.34; pl[i] = 0.6 + rnd() * 0.4; }
-  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
-    const u = x / cell, v = y / cell, a = Math.floor(u), b = Math.floor(v);
-    let m = 0;
-    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
-      const k = ((b + j + C) % C) * C + ((a + i + C) % C), dx = u - a - i - px[k], dy = v - b - j - py[k], d = (dx * dx + dy * dy) / (pr[k] * pr[k]);
-      if (d < 1) m = Math.max(m, Math.sqrt(1 - d) * pl[k]);
-    }
-    out[(y * N + x) * 4 + 3] = m * 255;
-  }
-  const t = new THREE.DataTexture(out, N, N, THREE.RGBAFormat);
+export function noiseMap(): THREE.DataTexture {
+  const N = NOISE;
+  const t = new THREE.DataTexture(noiseBytes(), N, N, THREE.RGBAFormat);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 4;
   t.needsUpdate = true;

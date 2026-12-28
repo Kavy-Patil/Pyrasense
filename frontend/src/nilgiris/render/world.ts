@@ -109,7 +109,7 @@ export class World {
     await step(this.terrain.load(r), 0.25);
     if (this.lost) return;
     await step(this.flora.load(r, this.terrain.mat.uniforms.uGround), 0.25);
-    this.turf = new Turf(frame, region, p.turf, this.flora.wind, this.terrain.mat.uniforms.uGround, this.flora.clear, this.flora.body, !!this.burn);
+    this.turf = new Turf(frame, region, p.turf, this.flora.wind, this.terrain.mat.uniforms.uGround, this.flora.clear, this.flora.low, !!this.burn);
     this.terrain.mat.uniforms.uTurf.value = p.turf[1];
     this.scene.add(this.terrain.mesh, this.sky.mesh, this.flora.scene, this.turf.scene, this.herd.scene);
     this.shade.near.add(this.flora.castNear, this.herd.casters, this.casters);

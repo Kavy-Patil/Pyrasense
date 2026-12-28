@@ -35,7 +35,7 @@ SQLite) and saves simulation runs into a local working copy, `database/pyrasense
 from an older database revision, it is renamed to `pyrasense_local.before-<revision>.db` and a fresh copy is made.
 
 Checks (from `frontend/`): `npm run build`, `npm run sim:test`, `npm run grid:test`, `npm run db:test`,
-`npm run wind:test`, `npm run air:test`, `npm run wildlife:test`, `npm run fire3d:test`, `npm run lang:check`.
+`npm run wind:test`, `npm run air:test`, `npm run wildlife:test`, `npm run move:test`, `npm run crew:test`, `npm run fire3d:test`, `npm run lang:check`.
 
 The site speaks English and 11 Indian languages: open **Settings** (gear, top right). How to correct or add a text is in
 `frontend/README.md`, under Languages.

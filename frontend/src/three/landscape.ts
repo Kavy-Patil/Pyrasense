@@ -28,9 +28,13 @@ import type { AircraftView, CameraView, Disturbance, FireAlert, Frame, HerdView,
 import { shortSpecies, type SimInputs } from '../sim/world';
 import { C, STATE } from '../theme';
 import type { UnitKind, WildlifeAnomaly } from '../types';
+import { LEAVES, onto, release, type Aimed } from './aim';
 import { Film } from './film';
-import { Flights, lakeOf, type Flight } from './flights';
-import { along, besideLine, flock, hamlets, herdWalk, landings, lookout, mismatch, parking, stray, stripOf, studyAt, trapPlace, xOf, zOf, type BuiltLine, type Flock, type Hamlet } from './place';
+import { Glide, KEEPS } from './glide';
+import { Flights, lakeOf, type Flight, type Look } from './flights';
+import { AtWork } from './atwork';
+import type { Crew } from './crew';
+import { along, besideLine, flock, glade, hamlets, herdWalk, landings, lookout, mismatch, parking, runOf, stray, stripOf, studyAt, trapPlace, xOf, zOf, type BuiltLine, type Flock, type Hamlet } from './place';
 import type { GroundLabel, GroundLine, MapHerd, MapViewState, SpreadTimes, View3D, ViewState } from './scene3d';
 
 export const NILGIRIS = `${import.meta.env.BASE_URL}nilgiris/`;
@@ -42,14 +46,15 @@ const DEG = Math.PI / 180;
 
 const MODEL: Record<UnitKind, string> = { engine: 'engine', water_tender: 'tanker', dozer: 'dozer', hand_crew: 'jeep' };
 const ICON: Record<UnitKind, Icon> = { engine: 'engine', water_tender: 'tanker', dozer: 'dozer', hand_crew: 'crew' };
-const WORKERS = ['crew_rake', 'crew_saw', 'crew_rake', 'crew_walk', 'crew_rake', 'guard'], IDLE = ['guard', 'crew_walk', 'guard', 'crew_rake'];
 const SHIRTS: [number, number, number, number][] = [[1, 1, 1, 1], [0.62, 0.74, 0.95, 1], [0.98, 0.86, 0.66, 1], [0.8, 0.62, 0.58, 1]];
 
 type U = UnitView & { label?: string; color?: string };
 type H = HerdView | MapHerd;
 /** x, z: on its way between two steps; px, pz: where its vehicle is drawn, beside its line or on open ground. */
 interface UnitNow { v: U; x: number; z: number; tx: number; tz: number; px: number; pz: number; yaw: number; set: boolean; crew: number }
-interface HerdNow { v: H; f: Flock; x: number; z: number; tx: number; tz: number; vx: number; vz: number; heading: number; set: boolean; no: number }
+interface HerdNow { v: H; f: Flock; x: number; z: number; tx: number; tz: number; vx: number; vz: number; heading: number; set: boolean; no: number;
+  /** how close they stand together; the camera is with them; they wait for it at the start of their run, and run; how frightened they are, 0 to 1 */
+  tight: number; shown: boolean; holds: boolean; runs: boolean; alarm: number }
 /** What the picture remembers of an aircraft: its height above the sea, smoothed, and the swing of its bucket. */
 interface Hover { y: number; sx: number; sz: number; px: number; pz: number; poured: number }
 interface Trap { x: number; z: number; yaw: number; post: boolean; y: number }
@@ -63,7 +68,7 @@ export class Landscape implements View3D {
   onBeat: ((ms: number | null) => void) | null = null;
   onCaption: ((text: string) => void) | null = null;
 
-  private world: World; private orbit!: Orbit; private actors!: Actors; private blaze!: Blaze; private things!: Things; private lines!: Lines; private spray!: Spray; private pins: Pins;
+  private world: World; private orbit!: Orbit; private actors!: Actors; private blaze!: Blaze; private things!: Things; private lines!: Lines; private spray!: Spray; private work!: AtWork; private pins: Pins;
   private canvas: HTMLCanvasElement; private flat: HTMLCanvasElement; private study: Study;
   private raf = 0; private last = 0; private real = 0; private gone = false; private touched = false; private cut = true;
   private watch: ResizeObserver; private offFree: () => void; private off: (() => void)[] = [];
@@ -74,16 +79,16 @@ export class Landscape implements View3D {
   private live = false;
   private spread: SpreadTimes | null = null;
   /** minute on the picture, the one the simulation is at, and how fast the first follows */
-  private shown = 0; private goal = 0; private pace = 0; private told = 0;
+  private glide = new Glide();
   private utc = 0; private lit = NaN; private label = '';
   private weather: TickWeather | null = null;
-  private units = new Map<string, UnitNow>(); private herds = new Map<string, HerdNow>(); private showHerds = true;
+  private units = new Map<string, UnitNow>(); private herds = new Map<string, HerdNow>(); private glades = new Map<string, { x: number; z: number }>(); private showHerds = true;
   private cameras: CameraView[] = []; private alerts: FireAlert[] = []; private anomalies: WildlifeAnomaly[] = [];
   private starts: Ignition[] = []; private people: Disturbance[] = [];
   private words: GroundLabel[] = []; private drawnLines: GroundLine[] = []; private linesKey = ''; private overlayKey = '-';
   private cell: [number, number] | null = null; private picking = false;
   private herdAt = -1; private herdNo = 0; private fireAt = -1; private airAt = -1; private looks = 0;
-  private flights = new Flights(); private aircraft: readonly AircraftView[] = []; private hover = new Map<string, Hover>(); private shores: { x: number; z: number }[] | null = null;
+  private flights = new Flights(); private aims = new Map<string, Aimed>(); private flared = new Map<string, { f?: Flight; x: number; z: number; r: number; k: number }>(); private aircraft: readonly AircraftView[] = []; private hover = new Map<string, Hover>(); private shores: { x: number; z: number }[] | null = null;
   /** the aircraft of this picture: where they are over the land */
   private sky: { f: Flight; h: Hover; x: number; y: number; z: number; ground: number; vx: number; vz: number }[] = [];
   // the film camera: is it at work, who directs it, and what it has been told
@@ -129,13 +134,17 @@ export class Landscape implements View3D {
     const off = mismatch(R, S, (r, c) => height.get(r * cols + c) ?? NaN);
     if (!(off < 25)) throw new Error(`the simulation's terrain is not this landscape (heights differ by ${off.toFixed(0)} m)`);
     this.actors = new Actors(w.frame, w.herd, R, w.flora);
+    this.actors.still = this.still;
     this.things = new Things(w.frame, { base: NILGIRIS, fire: true });
     this.things.shape('post', new THREE.CylinderGeometry(0.05, 0.06, 1.15, 10).translate(0, 0.5, 0), [0.17, 0.115, 0.07]);
     this.blaze = new Blaze(w.frame, R, w.burn!, w.terrain.shared, { base: NILGIRIS, puffs: w.quality === 'low' ? 500 : w.quality === 'medium' ? 1000 : 1600 });
     this.lines = new Lines(w.frame, R);
     this.spray = new Spray(w.frame);
     for (const p of ['heli', 'rotor', 'tailrotor', 'bucket', 'boat', 'prop'] as Part[]) this.things.shape(p, buildPart(p), null);
-    this.flights.still = this.still;
+    this.work = new AtWork(this.things, this.spray, R, this.flamesBy); this.work.still = this.still;
+    this.flights.still = this.still; this.flights.aim = this.aimAt; this.spray.onLand = this.lands;
+    this.actors.puff = (x, y, z, vx, vy, vz, size, floor, much) => this.spray.add('dust', x, y, z, vx, vy, vz, size, 0.9 + Math.random() * 1.1, floor, much);
+    this.world.burn!.flames.shows = (x, z) => 1 - 0.45 * R.cover(x + S.x, z + S.z);
     await this.blaze.load(w.r);
     if (!wanted() || this.gone || w.lost) throw new Error('closed');
     w.scene.add(this.blaze.scene, this.things.scene, this.lines.scene, this.spray.scene); w.casters.add(this.things.casters);
@@ -204,7 +213,7 @@ export class Landscape implements View3D {
     const f = s.frame, first = !this.live;
     this.live = true;
     if (first) { this.world.burn!.setData(null); this.overlayKey = '-'; this.wetKey = ''; }
-    if (!f || f.t_min < this.goal) { this.director = new Film(); this.fresh = true; this.touchedFire = false; }
+    if (!f || f.t_min < this.glide.goal) { this.director = new Film(); this.fresh = true; this.touchedFire = false; }
     this.over = !!s.over; this.ignitions = s.ignitions; this.frame = f; this.startUtc = new Date(Date.parse(s.utc) - (f?.t_min ?? 0) * 60_000).toISOString();
     this.follow(s.spread ?? null, Date.parse(s.utc));
     this.aircraft = f?.aircraft ?? [];
@@ -225,7 +234,7 @@ export class Landscape implements View3D {
 
   showMap(s: MapViewState) {
     this.film(false);
-    this.live = false; this.aircraft = []; this.flights.set([], 0, 0); this.wet = []; this.wetOf = ''; this.wetKey = '';
+    this.live = false; this.aircraft = []; this.flights.set([], 0, 0); this.wet = []; this.wetOf = ''; this.wetKey = ''; this.world.burn!.forget();
     if (s.overlayKey !== this.overlayKey) { this.overlayKey = s.overlayKey; this.world.burn!.setData(s.overlay); }
     this.follow(s.spread ?? null, Date.parse(s.utc));
     this.weather = s.weather;
@@ -254,7 +263,7 @@ export class Landscape implements View3D {
   }
   /** Tints that ground as the clock of the picture gets there, within three minutes of the run. */
   private tint() {
-    const S = this.study, much = (at: number) => Math.round(8 * Math.min(1, Math.max(0, (this.shown - at) / 3)));
+    const S = this.study, much = (at: number) => Math.round(8 * Math.min(1, Math.max(0, (this.glide.shown - at) / 3)));
     let all = 0;
     for (const w of this.wet) all += much(w.at);
     if (`${all}` === this.wetKey) return;
@@ -267,20 +276,22 @@ export class Landscape implements View3D {
 
   /** Takes over the fire. While the simulation plays, the picture glides from step to step instead of jumping. */
   private follow(s: SpreadTimes | null, utc: number) {
-    const now = performance.now(), B = this.world.burn!, before = this.goal, had = this.spread;
+    const now = performance.now() / 1000, B = this.world.burn!, G = this.glide, before = G.goal, had = this.spread;
     this.spread = s; this.utc = utc;
-    B.setFire(s ? s.arrival : null, s ? s.stay : []);
-    const minute = s?.minute ?? 0;
-    if (!s || !had || minute < before || minute - before > 25) {
-      if (!s || !had || minute < before - 0.01 || minute - before > 90) { this.blaze.clear(); this.spray.clear(); this.hover.clear(); }
-      this.shown = this.goal = minute; this.pace = 0;
+    const minute = s?.minute ?? 0, leaps = !s || !had || minute < before || minute - before > 25;
+    // what water puts out goes out under it, not a moment before: until it is down the picture keeps the fire it has
+    if (leaps || !this.flights.pours) { B.setFire(s ? s.arrival : null, s ? s.stay : []); this.later = null; } else this.later = { s: s!, since: this.later?.since ?? this.real };
+    if (leaps) {
+      if (!s || !had || minute < before - 0.01 || minute - before > 90) { this.blaze.clear(); this.spray.clear(); this.hover.clear(); B.forget(); }
+      G.jump(minute);
     } else if (minute > before) {
-      const secs = Math.min(2.4, Math.max(0.05, (now - this.told) / 1000));
-      this.goal = minute; this.pace = (minute - this.shown) / secs;
+      G.follow(minute, now);
     }
-    if (minute !== before || !had) this.told = now;
+    if (minute !== before || !had) G.mark(now);
   }
 
+  /** A step of the fire that waits for falling water, and since when. */
+  private later: { s: SpreadTimes; since: number } | null = null;
   private setUnits(list: U[]) {
     const seen = new Set<string>(), S = this.study;
     for (const v of list) {
@@ -293,13 +304,20 @@ export class Landscape implements View3D {
     }
     for (const id of this.units.keys()) if (!seen.has(id)) this.units.delete(id);
   }
+  /** The open ground on which a herd of this cell is shown. */
+  private clearing(row: number, col: number): { x: number; z: number } {
+    const key = `${row.toFixed(1)},${col.toFixed(1)}`;
+    let p = this.glades.get(key);
+    if (!p) { if (this.glades.size > 600) this.glades.clear(); this.glades.set(key, (p = glade(this.world.region, xOf(this.study, col), zOf(this.study, row)))); }
+    return p;
+  }
   private setHerds(list: H[]) {
-    const seen = new Set<string>(), S = this.study;
+    const seen = new Set<string>();
     for (const v of list) {
       seen.add(v.id);
       let h = this.herds.get(v.id);
-      if (!h || h.v.species !== v.species || h.f.animals.length !== Math.max(1, Math.round(v.group_size))) { h = { v, f: flock(v.id, v.species, v.group_size), x: 0, z: 0, tx: 0, tz: 0, vx: 0, vz: 0, heading: 0, set: false, no: this.herdNo++ }; this.herds.set(v.id, h); }
-      h.v = v; h.tx = xOf(S, v.col); h.tz = zOf(S, v.row);
+      if (!h || h.v.species !== v.species || h.f.animals.length !== Math.max(1, Math.round(v.group_size))) { h = { v, f: flock(v.id, v.species, v.group_size), x: 0, z: 0, tx: 0, tz: 0, vx: 0, vz: 0, heading: 0, set: false, no: this.herdNo++, tight: 1, shown: false, holds: false, runs: false, alarm: 0 }; this.herds.set(v.id, h); }
+      h.v = v; { const p = this.clearing(v.row, v.col); h.tx = p.x; h.tz = p.z; }
       if (!h.set || (Math.hypot(h.tx - h.x, h.tz - h.z) > 1500 && !this.watches(v.id))) { h.x = h.tx; h.z = h.tz; h.vx = h.vz = 0; h.heading = (v.heading_deg - 90) * DEG; h.set = true; }
     }
     for (const id of this.herds.keys()) if (!seen.has(id)) this.herds.delete(id);
@@ -384,10 +402,10 @@ export class Landscape implements View3D {
     const o = this.orbit, S = this.study, D = this.director, sp = this.spread;
     if (!sp || !this.frame) return;
     const scene = D.see({
-      frame: this.frame, minute: this.shown, over: this.over, truth: this.showHerds, ignitions: this.ignitions, startUtc: this.startUtc,
+      frame: this.frame, minute: this.glide.shown, over: this.over, truth: this.showHerds, ignitions: this.ignitions, startUtc: this.startUtc,
       arrival: sp.arrival, stay: sp.stay, wet: sp.wet, rows: S.rows, cols: S.cols, cell: S.cell, at: (row, col) => ({ x: xOf(S, col), z: zOf(S, row) }),
-      moved: (id) => { const u = this.units.get(id); return u ? { x: u.px, z: u.pz } : this.herds.get(id); }, from: (x, z, dist, half, want, turn) => lookout(this.world.region, this.bare, x, z, dist, half, want, turn), spread: (id) => this.herds.get(id)?.f.sp.spread ?? 20, open: (x, z) => trunksNear(this.world.region, x, z, 26).length < 9,
-      sky: this.sky, pace: this.flights.speed, late: this.wet.length > 0 && this.flights.until(this.wet[0].at) < this.goal, wide: Math.min(2.1, Math.max(1, 0.74 / this.room.y, 0.86 / (this.world.cam.aspect * this.room.x))), ground: (x, z) => this.world.region.height(x, z),
+      moved: (id) => { const u = this.units.get(id); return u ? (this.work.focus(id) ?? { x: u.px, z: u.pz }) : this.herds.get(id); }, from: (x, z, dist, half, want, turn) => lookout(this.world.region, this.bare, x, z, dist, half, want, turn), spread: (id) => this.herds.get(id)?.f.sp.spread ?? 20, ready: (id) => !!this.herds.get(id)?.f.animals.every((a) => this.world.herd.model(a.look.id)), tall: (id) => { const a = this.herds.get(id)?.f.animals[0]; return a ? (this.world.herd.model(a.look.id)?.h ?? 1) * a.size : 1; }, open: (x, z) => trunksNear(this.world.region, x, z, 26).length < 9,
+      sky: this.sky.map((q) => { const h = this.aims.get(q.f.v.id); return h ? { ...q, mark: { x: h.x + S.x, z: h.z + S.z } } : q; }), pace: this.flights.speed, late: this.wet.length > 0 && this.flights.until(this.wet[0].at) < this.glide.goal, pours: this.flights.pours, behind: this.glide.behind, wide: Math.min(2.1, Math.max(1, 0.74 / this.room.y, 0.86 / (this.world.cam.aspect * this.room.x))), ground: (x, z) => this.world.region.height(x, z),
     });
     if (this.still) {
       // without movement: one look at the fire, and the rest is up to the viewer
@@ -434,12 +452,13 @@ export class Landscape implements View3D {
     if (!w.ready || w.lost || !o || this.gone) return;
     this.real += dt;
     w.frame.u.uTime.value = this.real % 3600;
-    const d0 = this.pace * dt, left = this.goal - this.shown, wait = this.wet.length ? this.flights.until(this.wet[0].at) : Infinity;
-    this.shown = Math.max(this.shown, Math.min(wait, left <= d0 ? this.goal : this.shown + d0));
-    if (left <= 0) this.pace = 0;
+    const G = this.glide;
+    G.step(dt, performance.now() / 1000, this.waits(), this.flights.pours);
     if (this.live) this.tint();
-    const lapse = this.pace, B = w.burn!, wind = this.blows(), speed = Math.hypot(wind.x, wind.z);
-    B.now = this.shown;
+    const lapse = G.pace, B = w.burn!, wind = this.blows(), speed = Math.hypot(wind.x, wind.z);
+    if (this.later && (!this.flights.pours || this.real - this.later.since > KEEPS)) { B.setFire(this.later.s.arrival, this.later.s.stay); this.later = null; }
+    B.now = G.shown;
+    B.dry(dt);
     this.daylight();
     this.soar(dt);
     if (this.filming && this.live) this.direct(dt);
@@ -448,6 +467,7 @@ export class Landscape implements View3D {
     w.mid.lerp(this.aim, this.cut || this.still ? 1 : smooth(7, dt));
     const near = o.now.dist;
     w.look(o.eye, o.yaw, o.pitch, near < 500 ? near : Infinity);
+    this.uncover(dt);
     const H = this.host.clientHeight || 1, W = this.host.clientWidth || 1, focal = w.height / (2 * Math.tan((w.cam.fov * DEG) / 2));
     const pins: Pin[] = [], strips: Strip[] = [];
     this.fixed(pins);
@@ -466,7 +486,7 @@ export class Landscape implements View3D {
     this.lines.update(W, H, near, w.cam.fov, w.frame.night);
     const f = this.v.subVectors(o.focus, o.eye), d = f.length();
     if (d > 60) f.multiplyScalar(60 / d);
-    w.draw(f, Math.min(70, Math.max(9, d * 0.95)), dt, o.flying ? 7 : 4, 1 + 0.3 * w.frame.night);
+    w.draw(f, Math.min(70, Math.max(9, d * 0.95)), dt, o.flying ? 7 : 4, 1 + w.frame.night * (0.3 + (this.filming && this.director.now === 'herd' ? 2.4 * this.open : 0))); // (at night the film camera is given more light for animals)
     this.label2(W, H, this.filming ? [] : pins, dt); // the film shows the land without markers; its caption says what is on the picture
     this.onCompass?.(o.yaw / DEG);
     this.cut = false;
@@ -474,7 +494,7 @@ export class Landscape implements View3D {
 
   /** Sun and sky follow the simulated clock (India Standard Time). Map pages keep daylight, or their data could not be read at night. */
   private daylight() {
-    const w = this.world, ms = this.utc - (this.goal - this.shown) * 60_000 + 330 * 60_000, t = new Date(ms), hour = t.getUTCHours() + t.getUTCMinutes() / 60 + t.getUTCSeconds() / 3600;
+    const w = this.world, ms = this.utc - this.glide.behind * 60_000 + 330 * 60_000, t = new Date(ms), hour = t.getUTCHours() + t.getUTCMinutes() / 60 + t.getUTCSeconds() / 3600;
     const el = Math.sin(Math.PI * ((hour - 6.2) / 12.4)), day = THREE.MathUtils.smoothstep(el, -0.12, 0.22), show = this.live || day > 0.75 ? hour : 9.6;
     const at = Math.floor(ms / 86_400_000) * 24 + show;
     if (!(Math.abs(at - this.lit) < 0.012)) {
@@ -495,6 +515,7 @@ export class Landscape implements View3D {
 
   private vehicles(dt: number, pins: Pin[], strips: Strip[]) {
     const S = this.study, R = this.world.region, B = this.world.burn!, lines = this.spread?.lines ?? [], here = new Map<string, number>();
+    this.work.on = this.filming && this.director.now === 'crew' ? this.director.subject : ''; this.work.begin(this.real, dt, this.orbit!.eye, this.blows()); this.work.keep(new Set(this.units.keys()));
     // the ground of the fire lines first: there is room for 48 cleared places
     for (const l of lines) if (l.half >= 0) strips.push(stripOf(S, l));
     for (const u of this.units.values()) {
@@ -503,7 +524,7 @@ export class Landscape implements View3D {
       const line = moving ? undefined : this.lineOf(v, lines), want = moving ? (Math.hypot(dx, dz) > 0.02 * dt ? Math.atan2(dz, dx) : v.target ? Math.atan2(zOf(S, v.target[0]) - u.z, xOf(S, v.target[1]) - u.x) : u.yaw) : u.yaw;
       u.yaw += turn(u.yaw, want) * smooth(4, dt);
       let x = u.x, z = u.z;
-      const busy = v.phase === 'building_line' && !v.failed;
+      const busy = v.phase === 'building_line' && !v.failed; let yaw = u.yaw, at: Crew['line'];
       if (!moving) {
         const cell = `${Math.round(v.row)},${Math.round(v.col)}`, n = here.get(cell) ?? 0;
         here.set(cell, n + 1);
@@ -511,18 +532,18 @@ export class Landscape implements View3D {
           const [e, s] = along(line.axis_deg), tx = xOf(S, line.target[1]), tz = zOf(S, line.target[0]);
           // vehicles wait on the side the fire reaches last
           const late = (q: number) => { const a = B.age(tx - s * q, tz + e * q); return a === null ? 1e6 : -a; }, side = late(70) >= late(-70) ? 1 : -1;
-          const p = besideLine(S, line, n, side, v.kind === 'dozer' && busy);
-          x = p.x; z = p.z; u.yaw = p.yaw;
-          this.crewAt(u, line, side, busy);
+          const p = besideLine(S, line, n, side);
+          x = p.x; z = p.z; yaw = p.yaw; at = { x: tx, z: tz, e, s, half: line.half * S.cell, side };
         } else {
           const a = n * 2.4, p = this.spot(`${cell}:${n}`, u.x + (n ? Math.cos(a) * 17 * Math.sqrt(n) : 0), u.z + (n ? Math.sin(a) * 17 * Math.sqrt(n) : 0), 6.5);
           x = p.x; z = p.z;
-          for (let i = 0; i < u.crew; i++) { const q = i * 2.39996 + 0.6, r = 5.6 + 1.1 * Math.sqrt(i) + roll(i, v.id.length, 404); this.put(IDLE[i % IDLE.length], x + Math.cos(q) * r, z + Math.sin(q) * r, q + Math.PI + (roll(i, 3, 405) - 0.5) * 1.6); }
         }
-        if (strips.length < 44) strips.push({ ax: x, az: z, bx: x, bz: z, wide: v.kind === 'hand_crew' ? 6 : 7.5 });
       }
+      const w = this.work.unit({ id: v.id, kind: v.kind, crew: v.failed ? 0 : u.crew, does: moving ? 'drives' : at ? (busy ? 'builds' : 'holds') : 'waits', x, z, yaw, line: v.failed ? undefined : at, model: MODEL[v.kind], active: !v.failed && v.phase !== 'standby' && v.phase !== 'cooldown' });
+      // (cleared is the ground where it stands on the picture, which can be the place before the one the simulation names)
+      if (!moving && strips.length < 44) strips.push({ ax: w.at.x, az: w.at.z, bx: w.at.x, bz: w.at.z, wide: v.kind === 'hand_crew' ? 6 : 7.5 });
+      ({ x, z } = w);
       u.px = x; u.pz = z;
-      this.put(MODEL[v.kind], x, z, u.yaw, { flat: true });
       const ph = PHASE[v.phase], y = R.base(x, z).y;
       pins.push({ key: `u${v.id}`, x, y: y + 3.4, z, icon: ICON[v.kind], colour: v.color ?? (v.failed ? C.red : ph.color), text: v.label ?? (v.failed ? `${v.name}, failed` : `${v.name}, ${ph.label.toLowerCase()}`), rank: 6, near: 120, stop: 46 });
     }
@@ -561,7 +582,7 @@ export class Landscape implements View3D {
       h.y += (top + f.height - h.y) * (this.still ? 1 : smooth(1.6 * quick, dt));
       h.y = Math.max(h.y, ground + Math.min(f.height, 40));
       // its speed as the picture shows it; a change of plan can move it at once, which is no speed
-      const pace = (d: number) => (dt > 0 ? Math.max(-95, Math.min(95, d / dt / quick)) : 0), vx = pace(P.x - h.px), vz = pace(P.z - h.pz), y = h.y;
+      const pace = (d: number) => (dt > 0 ? Math.max(-95, Math.min(95, d / dt / quick)) : 0), vx = pace(P.x - h.px), vz = pace(P.z - h.pz), y = h.y + f.over;
       h.px = P.x; h.pz = P.z;
       this.sky.push({ f, h, x: P.x, y, z: P.z, ground, vx, vz });
     }
@@ -571,7 +592,7 @@ export class Landscape implements View3D {
   private air(dt: number, pins: Pin[]) {
     const R = this.world.region, T = this.things, S = this.spray, quick = this.flights.speed;
     for (const { f, h, x, y, z, ground, vx, vz } of this.sky) {
-      const heli = f.v.kind === 'helicopter', P = { x, z }, c = Math.cos(f.yaw), n = Math.sin(f.yaw);
+      const heli = f.v.kind === 'helicopter', P = { x, z };
       const q = this.turned.setFromEuler(this.e.set(f.bank, -f.yaw, -f.pitch)), spot = (m: readonly number[]) => this.at3.set(m[0], m[1], m[2]).applyQuaternion(q), spinning = f.height > 0.8, turn = this.still ? 0 : this.real * 20;
       T.pose(heli ? 'heli' : 'boat', P.x, y, P.z, q);
       if (heli) {
@@ -595,28 +616,60 @@ export class Landscape implements View3D {
         bx = hx - this.down.x * LINE; by = hy - this.down.y * LINE; bz = hz - this.down.z * LINE;
         T.pose('bucket', bx, by, bz, this.part.setFromUnitVectors(this.up, this.down));
       }
-      this.pour(f.falls, f.fills, heli, h, dt * quick, bx, by, bz, heli ? vx * 0.35 : c * 62, heli ? vz * 0.35 : n * 62, ground);
+      this.flare(f, dt * quick);
+      let out = { vx: vx * LEAVES[f.v.kind].share, vz: vz * LEAVES[f.v.kind].share };
+      const aim = f.falls > 0.02 && f.due <= 0 ? this.aims.get(f.v.id) : undefined;
+      if (aim) out = onto(f.v.kind, aim, f.yaw, -f.due, { x: bx - this.study.x, z: bz - this.study.z }, by - ground, out.vx, out.vz, this.blows());
+      this.pour(f.falls, f.fills, heli, h, dt * quick, bx, by, bz, out.vx, out.vz, ground);
       pins.push({ key: `v${f.v.id}`, x: P.x, y: y + (heli ? 7 : 10), z: P.z, icon: heli ? 'helicopter' : 'plane', colour: airColor(f.v), text: `${f.v.name}, ${airDoing(f.v).toLowerCase()}`, rank: 6.4, near: 200, stop: 260, flies: true });
     }
+    for (const [id, q] of this.flared) if (q.f && !this.sky.some((s) => s.f.v.id === id)) this.flare(q.f, dt * quick, true);
     // the reservoirs, for those who look that far
     for (const kind of new Set(this.aircraft.map((a) => a.kind))) { const p = this.onLand(lakeOf(kind)); pins.push({ key: `l${kind}`, ...p, y: R.base(p.x, p.z).y + 6, icon: 'water', colour: C.blue, text: PARAMS.air[kind].reservoir.name, rank: 3.4, near: 500, stop: 1100 }); }
     // ground that has just been put out steams for some time
     if (this.wet.length && !this.still) for (const w of this.wet) {
-      const old = this.shown - w.at;
+      const old = this.glide.shown - w.at;
       if (old < 0 || old > 35 || Math.random() > dt * 2.6 * (1 - old / 40) * Math.min(1, 14 / this.wet.length)) continue;
       const x = w.x + (Math.random() - 0.5) * GRID.cellMeters, z = w.z + (Math.random() - 0.5) * GRID.cellMeters, g = R.base(x, z).y;
-      S.add('steam', x, g + 2, z, 0, 2 + Math.random() * 1.5, 0, 5 + Math.random() * 5, 6 + Math.random() * 5, g, 0.75);
+      // (close to the eye a cloud that is right for a view from the air would hide everything)
+      const e = this.orbit!.eye, k = Math.min(1, Math.max(0, (Math.hypot(x - e.x, g - e.y, z - e.z) - 25) / 130));
+      if (k > 0.05) S.add('steam', x, g + 2 * k, z, 0, 2 + Math.random() * 1.5, 0, (5 + Math.random() * 5) * k, 6 + Math.random() * 5, g, 0.75 * (0.4 + 0.6 * k));
     }
   }
+  /** The first water in the simulation has to be seen before the ground is wet: up to this minute the picture may go. */
+  private waits() { return this.wet.length ? this.flights.until(this.wet[0].at) : Infinity; }
+  /** Where an aircraft lets its water go so that it lands on the flames that stand on this picture then (three/aim.ts). */
+  private aimAt = (v: AircraftView, near: { x: number; z: number }, secs: number, dir: number, look: Look, over: number) => release({ flames: this.world.burn!.flames, cell: this.study.cell, minute: (s, falls) => this.glide.in(s, falls, this.waits()), speed: this.flights.speed, wind: this.blows() }, v, near, secs, dir, this.aims, look, over);
+  /** Shows what an aircraft is about to hit: the fire burns high there, until the water is down. gone: this one is no longer on the picture. */
+  private flare(f: Flight, ds: number, gone = false) {
+    const F = this.blaze.flares, aim = this.aims.get(f.v.id), on = !gone && !!aim && f.due < 9 && f.due > -5;
+    let q = this.flared.get(f.v.id);
+    if (!q) { if (!on || F.length >= 4) return; this.flared.set(f.v.id, (q = { x: 0, z: 0, r: 1, k: 0 })); F.push(q); }
+    q.f = f;
+    if (on && f.due > 0) { q.x = aim.x + this.study.x; q.z = aim.z + this.study.z; q.r = f.v.kind === 'helicopter' ? 34 : 62; }
+    q.k += ((on ? 1 : 0) - q.k) * (1 - Math.exp(-ds * (on ? 0.6 : 0.9)));
+    if (!on && q.k < 0.02) { F.splice(F.indexOf(q), 1); this.flared.delete(f.v.id); }
+  }
+  /** Water reaches the ground: flames go down there, and where it hits them it steams. */
+  private lands = (x: number, z: number, ground: number, fine: boolean) => {
+    const B = this.world.burn!, r = Math.random, hot = B.flames.at(x - this.study.x, z - this.study.z, B.now);
+    if (fine) {
+      // out of a hose: less at once, on a small place
+      if (hot > 0.06) { if (r() < 0.3) B.douse(x, z, true); if (r() < 0.22) this.spray.add('steam', x + (r() - 0.5) * 2, ground + 0.5, z + (r() - 0.5) * 2, (r() - 0.5) * 1.5, 2 + r() * 2, (r() - 0.5) * 1.5, 1 + r() * 1.4, 2 + r() * 2, ground, 0.5 + 0.4 * hot); }
+      return;
+    }
+    B.douse(x, z);
+    if (hot > 0.06 && r() < 0.34) this.spray.add('steam', x + (r() - 0.5) * 6, ground + 1 + r() * 3, z + (r() - 0.5) * 6, (r() - 0.5) * 3, 3.5 + r() * 3.5, (r() - 0.5) * 3, 3.2 + r() * 3.6, 3.5 + r() * 3.5, ground, 0.55 + 0.45 * hot);
+  };
   /** Water out of a bucket or a belly; ds: seconds of the round that pass. */
   private pour(falls: number, fills: boolean, heli: boolean, h: Hover, ds: number, x: number, y: number, z: number, vx: number, vz: number, ground: number) {
     if (this.still) return;
     const r = Math.random;
     if (falls > 0.02 && y - ground < 130) {
-      h.poured += falls * ds * (heli ? 150 : 480);
+      h.poured += falls * ds * (heli ? 150 : 700);
       const n = Math.min(70, Math.floor(h.poured));
       h.poured -= n;
-      for (let i = 0; i < n; i++) { const a = r() * 6.28, q = Math.sqrt(r()) * (heli ? 1.1 : 1.4), back = heli ? 0 : r() * 9; this.spray.add('water', x + Math.cos(a) * q * 0.6 - (vx / 62) * back, y - 0.6 - r() * 2, z + Math.sin(a) * q * 0.6 - (vz / 62) * back, vx + Math.cos(a) * q * (heli ? 1.5 : 3.4), -4 - r() * 7, vz + Math.sin(a) * q * (heli ? 1.5 : 3.4), (heli ? 0.45 : 0.8) + r() * 0.65, 12, ground); }
+      for (let i = 0; i < n; i++) { const a = r() * 6.28, q = Math.sqrt(r()) * (heli ? 1.1 : 1.4), back = heli ? 0 : (r() - 0.5) * 9; this.spray.add('water', x + Math.cos(a) * q * 0.6 - (vx / 62) * back, y - 0.6 - r() * 2, z + Math.sin(a) * q * 0.6 - (vz / 62) * back, vx + Math.cos(a) * q * (heli ? 1.5 : 3.4), -4 - r() * 7, vz + Math.sin(a) * q * (heli ? 1.5 : 3.4), (heli ? 0.45 : 0.8) + r() * 0.65, 12, ground); }
     } else if (fills) {
       // spray on the reservoir
       h.poured += ds * (heli ? 12 : 60);
@@ -625,24 +678,24 @@ export class Landscape implements View3D {
       for (let i = 0; i < n; i++) this.spray.add('mist', x + (r() - 0.5) * 4, ground + 0.6, z + (r() - 0.5) * 4, (r() - 0.5) * 7, 2 + r() * 3, (r() - 0.5) * 7, 1.4 + r() * 1.6, 1.4 + r(), ground, 0.6);
     } else h.poured = 0;
   }
-  private lineOf(v: U, lines: BuiltLine[]) { return v.phase === 'building_line' || v.phase === 'holding' ? lines.filter((l) => l.unit === v.id).pop() : undefined; }
-  /** People at a fire line: they work outwards from its middle, half of them at each end, and stand along it once it is done. */
-  private crewAt(u: UnitNow, l: BuiltLine, side: number, busy: boolean) {
-    const S = this.study, [e, s] = along(l.axis_deg), half = l.half * S.cell, tx = xOf(S, l.target[1]), tz = zOf(S, l.target[0]), out = Math.atan2(s, e);
-    for (let i = 0; i < u.crew; i++) {
-      const end = i % 2 ? 1 : -1, r = roll(u.v.id.charCodeAt(u.v.id.length - 1), i, 406), a = busy ? end * (half + 2.5 - Math.floor(i / 2) * 2.6 - r) : ((i + 0.5) / u.crew - 0.5) * 2 * Math.max(half, 12), c = busy ? (r - 0.5) * 6 : side * (2 + 2 * r);
-      const lean = busy && !this.still ? 0.05 * Math.sin(this.real * 2.2 + i * 1.9) + 0.03 : 0;
-      this.put(busy ? WORKERS[i % WORKERS.length] : IDLE[i % IDLE.length], tx + e * a - s * c, tz + s * a + e * c, busy ? (end > 0 ? out : out + Math.PI) + (r - 0.5) * 0.5 : out - (side * Math.PI) / 2 + (r - 0.5), { lean });
-    }
+  /** Branches and grass give way in front of animals and crews that the film shows from close by, and in front of the place where water lands. */
+  private uncover(dt: number) {
+    const o = this.orbit!, F = this.world.flora, c = F.clear.value as THREE.Vector4, D = this.director, herd = this.filming && D.now === 'herd' && o.nears > 0.45, crew = this.filming && D.now === 'crew' && o.nears > 0.45, drop = this.filming && D.now === 'air' && D.lands, now = herd || crew || drop;
+    if (now) { this.gap = herd ? Math.min(7, 3 + (this.herds.get(D.subject)?.f.sp.spread ?? 6) * 0.35) : crew ? 9 : 11; F.low.value = herd || crew ? 0.9 : 0.01; }
+    this.open += ((now ? 1 : 0) - this.open) * smooth(now ? 2.4 : 4, dt);
+    if (this.open < 0.02) { c.set(0, 0, -1, 0); return; }
+    const x = o.focus.x - o.eye.x, y = o.focus.y - o.eye.y, z = o.focus.z - o.eye.z, n = Math.hypot(x, y, z);
+    c.set(x / n, y / n, z / n, n); F.body.value = this.gap * this.open;
   }
-
+  private open = 0; private gap = 6;
+  private lineOf(v: U, lines: BuiltLine[]) { return v.phase === 'building_line' || v.phase === 'holding' ? lines.filter((l) => l.unit === v.id).pop() : undefined; }
   /** Houses, masts, camera traps, and people where the simulation has them. */
   private gear() {
     this.villages.forEach((y, n) => {
       y.houses.forEach((h, i) => { const q = n * 9 + i; this.put('hut', h.x, h.z, h.yaw, { tint: [0.86 + 0.24 * roll(q, 1, 401), 0.86 + 0.2 * roll(q, 2, 401), 0.84 + 0.24 * roll(q, 3, 401), 0.5 + 0.5 * roll(q, 4, 401)], scale: 0.78 + 0.24 * roll(q, 5, 401) }); });
-      for (let i = 0; i < 4; i++) { const a = roll(n, i, 407) * 6.28, r = 3 + 6 * roll(n, i, 408); this.put('villager_a', y.x + Math.cos(a) * r, y.z + Math.sin(a) * r, roll(n, i, 409) * 6.28, { tint: SHIRTS[(n + i) % SHIRTS.length], scale: 0.92 + 0.1 * roll(n, i, 410) }); }
+      this.work.village(`v${n}`, y.x, y.z, 4, 9, SHIRTS);
     });
-    for (const h of this.rest) { this.put('hut', h.x, h.z, h.yaw); this.put('jeep', h.x + Math.cos(h.yaw) * 9 + 2, h.z + Math.sin(h.yaw) * 9 + 4, h.yaw + 1.9, { flat: true }); this.put('guard', h.x + Math.cos(h.yaw) * 7, h.z + Math.sin(h.yaw) * 7 - 2, h.yaw + 0.4); }
+    for (const h of this.rest) { this.put('hut', h.x, h.z, h.yaw); this.put('jeep', h.x + Math.cos(h.yaw) * 9 + 2, h.z + Math.sin(h.yaw) * 9 + 4, h.yaw + 1.9, { flat: true }); this.work.guard(`g${Math.round(h.x)}`, h.x + Math.cos(h.yaw) * 7, h.z + Math.sin(h.yaw) * 7 - 2, h.yaw + 0.4); }
     this.inputs.devices.forEach((d, i) => {
       const t = this.traps.get(d.id);
       if (!t) return;
@@ -650,25 +703,58 @@ export class Landscape implements View3D {
     });
     this.people.forEach((d, n) => {
       const p = this.spot(`p${d.row},${d.col}`, xOf(this.study, d.col), zOf(this.study, d.row), 5);
-      for (let i = 0; i < 4; i++) { const a = i * 1.7 + n; this.put('villager_a', p.x + Math.cos(a) * (1.6 + i * 0.7), p.z + Math.sin(a) * (1.6 + i * 0.7), a + 2 + i, { tint: SHIRTS[i % SHIRTS.length], scale: 0.95 + 0.03 * i }); }
+      this.work.village(`p${n}`, p.x, p.z, 4, 4, SHIRTS);
       this.put('jeep', p.x + 6, p.z - 3.5, 0.7, { flat: true });
     });
   }
 
+  /** The burning place next to a herd, or null: animals run from it and look back at it. Looked up once a second. */
+  private fireBy(h: { x: number; z: number; fire?: { at: number; x: number; z: number } | null; seen?: number }, reach = 2600): { x: number; z: number } | null {
+    if (h.seen !== undefined && this.real - h.seen < 1) return h.fire ?? null;
+    h.seen = this.real; h.fire = null;
+    const sp = this.spread, S = this.study, now = this.glide.shown;
+    let far = reach;
+    if (sp) for (let r = 0; r < S.rows; r++) for (let c = 0; c < S.cols; c++) { const a = sp.arrival[r * S.cols + c]; if (a > now || now > a + sp.stay[r * S.cols + c]) continue; const x = xOf(S, c), z = zOf(S, r), d = Math.hypot(x - h.x, z - h.z); if (d < far) { far = d; h.fire = { at: now, x, z }; } }
+    return h.fire;
+  }
+  /** The flames next to a place, as they stand on the picture, or the nearest burning cell when that is asked for further away. */
+  private flamesBy = (x: number, z: number, reach: number): { x: number; z: number } | null => {
+    const B = this.world.burn!, S = this.study;
+    if (reach > 100) return this.fireBy({ x, z }, reach);
+    for (let r = 5; r <= reach; r += 3.5) for (let i = 0, n = Math.ceil(r * 0.9) + 6; i < n; i++) { const a = (i / n) * Math.PI * 2 + r, u = x + Math.cos(a) * r, w = z + Math.sin(a) * r; if (B.flames.at(u - S.x, w - S.z, B.now) > 0.2) return { x: u, z: w }; }
+    return null;
+  };
   /** The film camera is with this herd. */
   private watches(id: string) { return this.filming && this.director.now === 'herd' && this.director.subject === id; }
   private animals(dt: number, focal: number, pins: Pin[]) {
     const w = this.world, A = this.actors, e = w.frame.eye, R = w.region;
+    A.coarse = this.filming && this.director.now === 'herd' ? 0.45 : 1;
     A.begin(w.cam, focal, this.real, dt, 1, this.cut);
     if (this.showHerds) for (const h of this.herds.values()) {
-      const { x: nx, z: nz } = herdWalk(h, { x: h.tx, z: h.tz }, dt, this.watches(h.v.id), h.v.state === 'fleeing'), q = smooth(6, dt);
+      // the camera is on its way to a herd that flees: it comes running into the picture, stops at its place and looks back
+      const seen = this.watches(h.v.id), flees = h.v.state === 'fleeing', run = runOf(h.f.sp);
+      if (seen && !h.shown && flees && !this.still) {
+        const f = this.fireBy(h), a = f ? Math.atan2(h.tz - f.z, h.tx - f.x) : h.heading;
+        let far = run * 4.4;
+        while (far > 4 && R.shoreAt(h.tx - Math.cos(a) * far, h.tz - Math.sin(a) * far) > -6) far *= 0.6;
+        h.x = h.tx - Math.cos(a) * far; h.z = h.tz - Math.sin(a) * far; h.vx = h.vz = 0; h.heading = a; h.holds = h.runs = true;
+      }
+      h.shown = seen;
+      if (!seen) h.holds = h.runs = false; else if (h.holds && this.orbit!.nears > 0.66) h.holds = false;
+      if (h.runs && !h.holds && Math.hypot(h.tx - h.x, h.tz - h.z) < 1.5) h.runs = false;
+      h.alarm = flees || h.runs ? 1 : h.alarm * Math.exp(-dt / 11);
+      const { x: nx, z: nz } = h.holds ? h : herdWalk(h, { x: h.tx, z: h.tz }, dt, seen, flees || h.runs, run), q = smooth(6, dt);
       h.vx += ((nx - h.x) / Math.max(dt, 1e-3) - h.vx) * q; h.vz += ((nz - h.z) / Math.max(dt, 1e-3) - h.vz) * q; h.x = nx; h.z = nz;
       const going = Math.hypot(h.vx, h.vz);
       if (going > 0.4) h.heading += turn(h.heading, Math.atan2(h.vz, h.vx)) * smooth(4, dt);
-      const y = R.base(h.x, h.z).y, d = Math.hypot(h.x - e.x, y - e.y, h.z - e.z), st = HERD_STATE[h.v.state], size = w.herd.model(h.f.animals[0].look.id)?.h ?? 0.8, tight = h.v.state === 'aggregated' || h.v.state === 'disturbed' ? 0.62 : going > 0.4 ? 0.7 : 1;
+      // on the way, when something disturbs them and for the camera they stand closer together; nobody is moved at once
+      h.tight += (Math.min(seen ? 0.42 : 1, h.v.state === 'aggregated' || h.v.state === 'disturbed' ? 0.62 : going > 0.4 ? 0.7 : 1) - h.tight) * smooth(1.1, dt);
+      const y = R.base(h.x, h.z).y, d = Math.hypot(h.x - e.x, y - e.y, h.z - e.z), st = HERD_STATE[h.v.state], size = w.herd.model(h.f.animals[0].look.id)?.h ?? 0.8;
+      const fire = h.v.state === 'normal' ? null : this.fireBy(h);
       if (d - h.f.sp.spread * 4 < A.sight(size * 2)) h.f.animals.forEach((an, i) => {
-        const b = stray(h.f, i, this.real, { tight, going, heading: h.heading, still: this.still }, this.body);
+        const b = stray(h.f, i, this.real, { tight: h.tight, going, heading: h.heading, still: this.still, alarm: h.alarm }, this.body);
         b.x += h.x; b.z += h.z;
+        if (fire) b.worry = Math.atan2(fire.z - b.z, fire.x - b.x);
         if (R.shoreAt(b.x, b.z) < -1) A.put(h.no * 64 + i, an.look.id, an.size, (an.seed % 9973) / 9973, b);
       });
       pins.push({ key: `h${h.v.id}`, x: h.x, y: y + size + 0.6, z: h.z, face: SPECIES.indexOf(h.f.sp), ...('label' in h.v ? { colour: h.v.color ?? st.color, text: h.v.label ?? '', rank: h.v.loud ? 9 : h.v.minor ? 3 : 7, loud: h.v.loud } : { colour: st.color, text: `${shortSpecies(h.v.species)} ×${h.v.group_size}, ${st.label.toLowerCase()}`, rank: 5 }), near: 130, stop: 10 + h.f.sp.spread * 1.8 });
