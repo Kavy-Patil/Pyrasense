@@ -119,3 +119,10 @@ refuses to run until its placeholders are replaced and `template` is `false`, so
 pass as the official schema.
 
 These tests cover the data contract and adapters. They do not establish wildfire model accuracy.
+
+## Licence
+
+The code written for PYRASENSE is under the [MIT licence](LICENSE). Work by others keeps its own terms, which the MIT
+licence does not replace: copied code (including `HoldButton.tsx`, MIT with the Commons Clause), installed packages, 3D
+models (CC BY 4.0), OpenStreetMap files (ODbL 1.0), satellite pictures, map data and training data. All of it is listed
+in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
